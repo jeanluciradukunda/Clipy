@@ -851,7 +851,7 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;
-			shellScript = "\"${PODS_ROOT}/SwiftGen/bin/swiftgen\"";
+			shellScript = "if [ \"$(uname -m)\" = arm64 ] && ! /usr/bin/arch -x86_64 /usr/bin/true 2>/dev/null; then\n    echo \"warning: SwiftGen skipped: its pod binary is x86_64 only and Rosetta is not installed (softwareupdate --install-rosetta). The generated files in the repo are used as they are.\"\nelse\n    \"${PODS_ROOT}/SwiftGen/bin/swiftgen\"\nfi\n";
 		};
 		FAAA88991E686CED0088FB34 /* BartyCrouch */ = {
 			isa = PBXShellScriptBuildPhase;
@@ -865,7 +865,7 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;
-			shellScript = "\"${PODS_ROOT}/BartyCrouch/bartycrouch\" interfaces -p \"$PROJECT_DIR\"";
+			shellScript = "if [ \"$(uname -m)\" = arm64 ] && ! /usr/bin/arch -x86_64 /usr/bin/true 2>/dev/null; then\n    echo \"warning: BartyCrouch skipped: its pod binary is x86_64 only and Rosetta is not installed (softwareupdate --install-rosetta). The generated files in the repo are used as they are.\"\nelse\n    \"${PODS_ROOT}/BartyCrouch/bartycrouch\" interfaces -p \"$PROJECT_DIR\"\nfi\n";
 		};
 		FAAD02201CA98E20007C6EEE /* SwiftLint */ = {
 			isa = PBXShellScriptBuildPhase;
