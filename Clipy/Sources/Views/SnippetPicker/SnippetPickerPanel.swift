@@ -65,6 +65,11 @@ class SnippetPickerViewModel: ObservableObject {
     private let vaultLockObserver = NotificationObserver(name: VaultAuthService.didLock)
 
     init() {
+        digitCapture.onResolve = { [weak self] position in
+            // Resolution can land after the picker was dismissed mid-gesture.
+            guard SnippetPickerWindowController.shared.window?.isVisible == true else { return }
+            self?.pasteQuickIndex(position - 1)
+        }
         vaultLockObserver.handler = { [weak self] in
             guard let self else { return }
             let lockedVaults = self.allFolders.filter { $0.isVault && !VaultAuthService.shared.isUnlocked($0.id) }
@@ -89,14 +94,6 @@ class SnippetPickerViewModel: ObservableObject {
 
     func handleDigitPress(_ digit: Character, requiresCommand: Bool) {
         digitCapture.press(digit, mode: requiresCommand ? .commandHold : .legacyDebounce(Self.legacyDigitDebounce))
-    }
-
-    init() {
-        digitCapture.onResolve = { [weak self] position in
-            // Resolution can land after the picker was dismissed mid-gesture.
-            guard SnippetPickerWindowController.shared.window?.isVisible == true else { return }
-            self?.pasteQuickIndex(position - 1)
-        }
     }
 
     // Flat list of visible row IDs for keyboard navigation
