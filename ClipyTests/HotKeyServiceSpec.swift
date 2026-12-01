@@ -81,7 +81,7 @@ class HotKeyServiceSpec: QuickSpec {
                 expect(service.snippetKeyCombo?.keyEquivalent.uppercased()) == "B"
             }
 
-            it("keeps a shortcut already saved in the new format") {
+            it("keeps a saved shortcut and leaves the other slots empty in Clipy Dev") {
                 let defaults = AppEnvironment.current.defaults
                 defaults.set(KeyCombo(QWERTYKeyCode: 4, carbonModifiers: 2304)?.archive(), forKey: Constants.HotKey.historyKeyCombo)
 
@@ -90,7 +90,8 @@ class HotKeyServiceSpec: QuickSpec {
 
                 expect(service.historyKeyCombo?.QWERTYKeyCode) == 4
                 expect(service.historyKeyCombo?.modifiers) == 2304
-                expect(service.snippetKeyCombo?.QWERTYKeyCode) == 11
+                expect(service.snippetKeyCombo).to(beNil())
+                expect(service.mainKeyCombo).to(beNil())
             }
 
             it("Migrate customize settings") {

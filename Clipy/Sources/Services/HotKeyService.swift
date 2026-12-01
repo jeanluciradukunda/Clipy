@@ -34,12 +34,22 @@ final class HotKeyService: NSObject {
     }()
 
     private static let savedKeyComboKeys = [Constants.HotKey.mainKeyCombo,
-                                    Constants.HotKey.historyKeyCombo,
-                                    Constants.HotKey.snippetKeyCombo,
-                                    Constants.HotKey.clearHistoryKeyCombo]
+                                            Constants.HotKey.historyKeyCombo,
+                                            Constants.HotKey.snippetKeyCombo,
+                                            Constants.HotKey.clearHistoryKeyCombo]
 
     static func hasSavedKeyCombos(in defaults: UserDefaults) -> Bool {
         return savedKeyComboKeys.contains { defaults.data(forKey: $0) != nil }
+    }
+
+    /// Clipy Dev runs beside the release app: once a shortcut is saved there, the empty slots stay empty
+    /// instead of taking the release app's built-in ones.
+    static func fillsBuiltInKeyCombos(in defaults: UserDefaults) -> Bool {
+        #if DEBUG
+            return !hasSavedKeyCombos(in: defaults)
+        #else
+            return true
+        #endif
     }
 
     fileprivate(set) var mainKeyCombo: KeyCombo?
@@ -95,9 +105,12 @@ extension HotKeyService {
             return
         }
         // Migration new framework
-        if !AppEnvironment.current.defaults.bool(forKey: Constants.HotKey.migrateNewKeyCombo) {
-            migrationKeyCombos()
-            AppEnvironment.current.defaults.set(true, forKey: Constants.HotKey.migrateNewKeyCombo)
+        let defaults = AppEnvironment.current.defaults
+        if !defaults.bool(forKey: Constants.HotKey.migrateNewKeyCombo) {
+            if HotKeyService.fillsBuiltInKeyCombos(in: defaults) {
+                migrationKeyCombos()
+            }
+            defaults.set(true, forKey: Constants.HotKey.migrateNewKeyCombo)
         }
         // Snippet hotkey
         setupSnippetHotKeys()
@@ -160,18 +173,21 @@ private extension HotKeyService {
     func migrationKeyCombos() {
         guard let keyCombos = AppEnvironment.current.defaults.object(forKey: Constants.UserDefaults.hotKeys) as? [String: Any] else { return }
 
-        migrate(keyCombos, from: Constants.Menu.clip, to: Constants.HotKey.mainKeyCombo)
-        migrate(keyCombos, from: Constants.Menu.history, to: Constants.HotKey.historyKeyCombo)
-        migrate(keyCombos, from: Constants.Menu.snippet, to: Constants.HotKey.snippetKeyCombo)
-    }
-
-    /// `hotKeys` always has the built-in defaults registered, so a shortcut already saved in the new format must win.
-    func migrate(_ keyCombos: [String: Any], from legacyKey: String, to key: String) {
-        let defaults = AppEnvironment.current.defaults
-        guard defaults.data(forKey: key) == nil else { return }
-        guard let (keyCode, modifiers) = parse(with: keyCombos, forKey: legacyKey) else { return }
-        guard let keyCombo = KeyCombo(QWERTYKeyCode: keyCode, carbonModifiers: modifiers) else { return }
-        defaults.set(keyCombo.archive(), forKey: key)
+        if let (keyCode, modifiers) = parse(with: keyCombos, forKey: Constants.Menu.clip) {
+            if let keyCombo = KeyCombo(QWERTYKeyCode: keyCode, carbonModifiers: modifiers) {
+                AppEnvironment.current.defaults.set(keyCombo.archive(), forKey: Constants.HotKey.mainKeyCombo)
+            }
+        }
+        if let (keyCode, modifiers) = parse(with: keyCombos, forKey: Constants.Menu.history) {
+            if let keyCombo = KeyCombo(QWERTYKeyCode: keyCode, carbonModifiers: modifiers) {
+                AppEnvironment.current.defaults.set(keyCombo.archive(), forKey: Constants.HotKey.historyKeyCombo)
+            }
+        }
+        if let (keyCode, modifiers) = parse(with: keyCombos, forKey: Constants.Menu.snippet) {
+            if let keyCombo = KeyCombo(QWERTYKeyCode: keyCode, carbonModifiers: modifiers) {
+                AppEnvironment.current.defaults.set(keyCombo.archive(), forKey: Constants.HotKey.snippetKeyCombo)
+            }
+        }
     }
 
     func parse(with keyCombos: [String: Any], forKey key: String) -> (Int, Int)? {
