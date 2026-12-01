@@ -1,5 +1,6 @@
 import Quick
 import Nimble
+import RealmSwift
 @testable import Clipy
 
 class PrivateClipboardSpec: QuickSpec {
@@ -22,6 +23,108 @@ class PrivateClipboardSpec: QuickSpec {
                 pasteboard.declareTypes([.string, NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType")], owner: nil)
                 pasteboard.setString("hunter2", forType: .string)
                 expect(ClipService.isMarkedPrivate(pasteboard.types ?? [])) == true
+            }
+        }
+
+        describe("Pasting a snippet") {
+            var pasteboard: NSPasteboard!
+            var evaluate: ((String, @escaping (Bool) -> Void) -> Void)!
+
+            beforeEach {
+                MainActor.assumeIsolated {
+                    evaluate = VaultAuthService.shared.evaluate
+                    VaultAuthService.shared.evaluate = { _, done in done(true) }
+                }
+                Realm.Configuration.defaultConfiguration.inMemoryIdentifier = NSUUID().uuidString
+                AppEnvironment.current.defaults.set(0, forKey: Constants.UserDefaults.ephemeralAutoClearSeconds)
+                pasteboard = NSPasteboard(name: NSPasteboard.Name("com.clipy-app.Clipy.tests.\(UUID().uuidString)"))
+                AppEnvironment.push(pasteService: PasteService(pasteboard: pasteboard))
+            }
+
+            afterEach {
+                MainActor.assumeIsolated {
+                    VaultAuthService.shared.lockAll()
+                    VaultAuthService.shared.evaluate = evaluate
+                }
+                AppEnvironment.popLast()
+                pasteboard.releaseGlobally()
+            }
+
+            func snippet(in vault: Bool, type: CPYSnippet.SnippetType = .plainText, content: String, ephemeral: Bool = true) -> CPYSnippet {
+                let folder = CPYFolder()
+                folder.isVault = vault
+                let snippet = CPYSnippet()
+                snippet.type = type
+                snippet.content = content
+                snippet.isEphemeral = ephemeral
+                folder.snippets.append(snippet)
+                let realm = try! Realm()
+                realm.transaction { realm.add(folder) }
+                if vault {
+                    MainActor.assumeIsolated { VaultAuthService.shared.authenticate(folderID: folder.identifier) { _ in } }
+                }
+                return snippet
+            }
+
+            func select(_ snippet: CPYSnippet) {
+                let item = NSMenuItem()
+                item.representedObject = snippet.identifier
+                AppDelegate().selectSnippetMenuItem(item)
+            }
+
+            it("marks a vault snippet so history skips it") {
+                select(snippet(in: true, content: "vault text"))
+                expect(pasteboard.string(forType: .string)) == "vault text"
+                expect(ClipService.isMarkedPrivate(pasteboard.types ?? [])) == true
+            }
+
+            it("leaves an ordinary snippet capturable") {
+                select(snippet(in: false, content: "plain text"))
+                expect(pasteboard.string(forType: .string)) == "plain text"
+                expect(ClipService.isMarkedPrivate(pasteboard.types ?? [])) == false
+            }
+
+            for ephemeral in [true, false] {
+                it("marks a vault script's output (ephemeral \(ephemeral))") {
+                    select(snippet(in: true, type: .script, content: "printf vault-output", ephemeral: ephemeral))
+                    expect(pasteboard.string(forType: .string)).toEventually(equal("vault-output"), timeout: .seconds(5))
+                    expect(ClipService.isMarkedPrivate(pasteboard.types ?? [])) == true
+                }
+            }
+
+            it("leaves an ordinary script's output capturable") {
+                select(snippet(in: false, type: .script, content: "printf plain-output", ephemeral: false))
+                expect(pasteboard.string(forType: .string)).toEventually(equal("plain-output"), timeout: .seconds(5))
+                expect(ClipService.isMarkedPrivate(pasteboard.types ?? [])) == false
+            }
+        }
+
+        describe("Collect mode") {
+            func queued(after write: (NSPasteboard) -> Void) -> [String] {
+                let pasteboard = NSPasteboard(name: NSPasteboard.Name("com.clipy-app.Clipy.tests.\(UUID().uuidString)"))
+                defer { pasteboard.releaseGlobally() }
+                let queue = ClipboardQueueService.shared
+                queue.clearQueue()
+                defer { queue.clearQueue() }
+                write(pasteboard)
+                queue.capture(from: pasteboard)
+                return queue.queue.map { $0.content }
+            }
+
+            it("does not queue content a password manager marked concealed") {
+                let contents = queued { pasteboard in
+                    pasteboard.declareTypes([.string, NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType")], owner: nil)
+                    pasteboard.setString("hunter2", forType: .string)
+                }
+                expect(contents).to(beEmpty())
+            }
+
+            it("queues ordinary text") {
+                let contents = queued { pasteboard in
+                    pasteboard.declareTypes([.string], owner: nil)
+                    pasteboard.setString("hello", forType: .string)
+                }
+                expect(contents) == ["hello"]
             }
         }
     }

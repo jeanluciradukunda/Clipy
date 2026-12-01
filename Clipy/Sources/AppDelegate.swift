@@ -141,7 +141,8 @@ class AppDelegate: NSObject, NSMenuItemValidation {
             NSSound.beep()
             return
         }
-        guard let snippet = realm.object(ofType: CPYSnippet.self, forPrimaryKey: primaryKey) else {
+        guard let snippet = realm.object(ofType: CPYSnippet.self, forPrimaryKey: primaryKey),
+              MainActor.assumeIsolated({ VaultAuthService.shared.allows(snippet) }) else {
             NSSound.beep()
             return
         }
@@ -149,23 +150,30 @@ class AppDelegate: NSObject, NSMenuItemValidation {
         switch snippet.type {
         case .plainText:
             let processed = SnippetVariableProcessor.process(snippet.content)
-            AppEnvironment.current.pasteService.copyToPasteboard(with: processed)
+            AppEnvironment.current.pasteService.copyToPasteboard(with: processed, concealed: snippet.isInVault)
             AppEnvironment.current.pasteService.paste()
         case .script:
             let script = snippet.content
             let shell = snippet.scriptShell
             let timeout = TimeInterval(snippet.scriptTimeout)
             let ephemeral = snippet.isEphemeral
+            let concealed = snippet.isInVault
+            let vaultFolderID = snippet.folder.flatMap { $0.isVault ? $0.identifier : nil }
+            let generation = MainActor.assumeIsolated { VaultAuthService.shared.lockGeneration }
             ScriptExecutionService.execute(script: script, shell: shell, timeout: timeout) { result in
+                if let vaultFolderID,
+                   !MainActor.assumeIsolated({ VaultAuthService.shared.isStillUnlocked(vaultFolderID, since: generation) }) {
+                    return
+                }
                 if result.timedOut {
                     Self.showScriptError("Script timed out after \(Int(timeout))s")
                 } else if result.exitCode != 0 {
                     let detail = result.error ?? "No error output"
                     Self.showScriptError("Script failed (exit \(result.exitCode)): \(detail)")
                 } else if ephemeral {
-                    AppEnvironment.current.pasteService.pasteEphemeral(with: result.output)
+                    AppEnvironment.current.pasteService.pasteEphemeral(with: result.output, concealed: concealed)
                 } else {
-                    AppEnvironment.current.pasteService.copyToPasteboard(with: result.output)
+                    AppEnvironment.current.pasteService.copyToPasteboard(with: result.output, concealed: concealed)
                     AppEnvironment.current.pasteService.paste()
                 }
             }

@@ -66,6 +66,7 @@
 		FA610702C1F0DE0000000104 /* SearchPanelFocusLossSpec.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA610701C1F0DE0000000104 /* SearchPanelFocusLossSpec.swift */; };
 		FA610702C1F0DE0000000127 /* ClipKeySpec.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA610701C1F0DE0000000127 /* ClipKeySpec.swift */; };
 		FA610702C1F0DE0000000132 /* PrivateClipboardSpec.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA610701C1F0DE0000000132 /* PrivateClipboardSpec.swift */; };
+		FA610702C1F0DE00000001A1 /* VaultContentSpec.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA610701C1F0DE00000001A1 /* VaultContentSpec.swift */; };
 		FA610702C1F0DE0000000138 /* EphemeralPasteSpec.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA610701C1F0DE0000000138 /* EphemeralPasteSpec.swift */; };
 		FA610702C1F0DE0000000129 /* RadarActionMetricsSpec.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA610701C1F0DE0000000129 /* RadarActionMetricsSpec.swift */; };
 		FA610702C1F0DE0000000140 /* FolderSweepSpec.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA610701C1F0DE0000000140 /* FolderSweepSpec.swift */; };
@@ -199,6 +200,7 @@
 		FA610701C1F0DE0000000104 /* SearchPanelFocusLossSpec.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = SearchPanelFocusLossSpec.swift; sourceTree = "<group>"; };
 		FA610701C1F0DE0000000127 /* ClipKeySpec.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = ClipKeySpec.swift; sourceTree = "<group>"; };
 		FA610701C1F0DE0000000132 /* PrivateClipboardSpec.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = PrivateClipboardSpec.swift; sourceTree = "<group>"; };
+		FA610701C1F0DE00000001A1 /* VaultContentSpec.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = VaultContentSpec.swift; sourceTree = "<group>"; };
 		FA610701C1F0DE0000000138 /* EphemeralPasteSpec.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = EphemeralPasteSpec.swift; sourceTree = "<group>"; };
 		FA610701C1F0DE0000000129 /* RadarActionMetricsSpec.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = RadarActionMetricsSpec.swift; sourceTree = "<group>"; };
 		FA610701C1F0DE0000000140 /* FolderSweepSpec.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = FolderSweepSpec.swift; sourceTree = "<group>"; };
@@ -604,6 +606,7 @@
 				FA610701C1F0DE0000000104 /* SearchPanelFocusLossSpec.swift */,
 				FA610701C1F0DE0000000127 /* ClipKeySpec.swift */,
 				FA610701C1F0DE0000000132 /* PrivateClipboardSpec.swift */,
+				FA610701C1F0DE00000001A1 /* VaultContentSpec.swift */,
 				FA610701C1F0DE0000000138 /* EphemeralPasteSpec.swift */,
 				FA610701C1F0DE0000000129 /* RadarActionMetricsSpec.swift */,
 				FA610701C1F0DE0000000140 /* FolderSweepSpec.swift */,
@@ -854,7 +857,7 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;
-			shellScript = "\"${PODS_ROOT}/SwiftGen/bin/swiftgen\"";
+			shellScript = "if [ \"$(uname -m)\" = arm64 ] && ! /usr/bin/arch -x86_64 /usr/bin/true 2>/dev/null; then\n    echo \"warning: SwiftGen skipped: its pod binary is x86_64 only and Rosetta is not installed (softwareupdate --install-rosetta). The generated files in the repo are used as they are.\"\nelse\n    \"${PODS_ROOT}/SwiftGen/bin/swiftgen\"\nfi\n";
 		};
 		FAAA88991E686CED0088FB34 /* BartyCrouch */ = {
 			isa = PBXShellScriptBuildPhase;
@@ -868,7 +871,7 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;
-			shellScript = "\"${PODS_ROOT}/BartyCrouch/bartycrouch\" interfaces -p \"$PROJECT_DIR\"";
+			shellScript = "if [ \"$(uname -m)\" = arm64 ] && ! /usr/bin/arch -x86_64 /usr/bin/true 2>/dev/null; then\n    echo \"warning: BartyCrouch skipped: its pod binary is x86_64 only and Rosetta is not installed (softwareupdate --install-rosetta). The generated files in the repo are used as they are.\"\nelse\n    \"${PODS_ROOT}/BartyCrouch/bartycrouch\" interfaces -p \"$PROJECT_DIR\"\nfi\n";
 		};
 		FAAD02201CA98E20007C6EEE /* SwiftLint */ = {
 			isa = PBXShellScriptBuildPhase;
@@ -970,6 +973,7 @@
 				FA610702C1F0DE0000000104 /* SearchPanelFocusLossSpec.swift in Sources */,
 				FA610702C1F0DE0000000127 /* ClipKeySpec.swift in Sources */,
 				FA610702C1F0DE0000000132 /* PrivateClipboardSpec.swift in Sources */,
+				FA610702C1F0DE00000001A1 /* VaultContentSpec.swift in Sources */,
 				FA610702C1F0DE0000000138 /* EphemeralPasteSpec.swift in Sources */,
 				FA610702C1F0DE0000000129 /* RadarActionMetricsSpec.swift in Sources */,
 				FA610702C1F0DE0000000140 /* FolderSweepSpec.swift in Sources */,

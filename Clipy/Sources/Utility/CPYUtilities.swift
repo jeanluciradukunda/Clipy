@@ -79,7 +79,8 @@ final class CPYUtilities {
         defaultValues.updateValue(NSNumber(value: false), forKey: Constants.Beta.observerScreenshot)
 
         #if DEBUG
-            defaultValues.updateValue(NSNumber(value: true), forKey: Constants.Developer.hotkeysDisabled)
+            let hasSavedShortcuts = HotKeyService.hasSavedKeyCombos(in: AppEnvironment.current.defaults)
+            defaultValues.updateValue(NSNumber(value: !hasSavedShortcuts), forKey: Constants.Developer.hotkeysDisabled)
         #endif
 
         AppEnvironment.current.defaults.register(defaults: defaultValues)
