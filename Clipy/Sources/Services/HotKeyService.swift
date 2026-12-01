@@ -33,6 +33,15 @@ final class HotKeyService: NSObject {
                 Constants.Menu.snippet: ["keyCode": 11, "modifiers": 768]]
     }()
 
+    private static let savedKeyComboKeys = [Constants.HotKey.mainKeyCombo,
+                                    Constants.HotKey.historyKeyCombo,
+                                    Constants.HotKey.snippetKeyCombo,
+                                    Constants.HotKey.clearHistoryKeyCombo]
+
+    static func hasSavedKeyCombos(in defaults: UserDefaults) -> Bool {
+        return savedKeyComboKeys.contains { defaults.data(forKey: $0) != nil }
+    }
+
     fileprivate(set) var mainKeyCombo: KeyCombo?
     fileprivate(set) var historyKeyCombo: KeyCombo?
     fileprivate(set) var snippetKeyCombo: KeyCombo?
@@ -151,21 +160,18 @@ private extension HotKeyService {
     func migrationKeyCombos() {
         guard let keyCombos = AppEnvironment.current.defaults.object(forKey: Constants.UserDefaults.hotKeys) as? [String: Any] else { return }
 
-        if let (keyCode, modifiers) = parse(with: keyCombos, forKey: Constants.Menu.clip) {
-            if let keyCombo = KeyCombo(QWERTYKeyCode: keyCode, carbonModifiers: modifiers) {
-                AppEnvironment.current.defaults.set(keyCombo.archive(), forKey: Constants.HotKey.mainKeyCombo)
-            }
-        }
-        if let (keyCode, modifiers) = parse(with: keyCombos, forKey: Constants.Menu.history) {
-            if let keyCombo = KeyCombo(QWERTYKeyCode: keyCode, carbonModifiers: modifiers) {
-                AppEnvironment.current.defaults.set(keyCombo.archive(), forKey: Constants.HotKey.historyKeyCombo)
-            }
-        }
-        if let (keyCode, modifiers) = parse(with: keyCombos, forKey: Constants.Menu.snippet) {
-            if let keyCombo = KeyCombo(QWERTYKeyCode: keyCode, carbonModifiers: modifiers) {
-                AppEnvironment.current.defaults.set(keyCombo.archive(), forKey: Constants.HotKey.snippetKeyCombo)
-            }
-        }
+        migrate(keyCombos, from: Constants.Menu.clip, to: Constants.HotKey.mainKeyCombo)
+        migrate(keyCombos, from: Constants.Menu.history, to: Constants.HotKey.historyKeyCombo)
+        migrate(keyCombos, from: Constants.Menu.snippet, to: Constants.HotKey.snippetKeyCombo)
+    }
+
+    /// `hotKeys` always has the built-in defaults registered, so a shortcut already saved in the new format must win.
+    func migrate(_ keyCombos: [String: Any], from legacyKey: String, to key: String) {
+        let defaults = AppEnvironment.current.defaults
+        guard defaults.data(forKey: key) == nil else { return }
+        guard let (keyCode, modifiers) = parse(with: keyCombos, forKey: legacyKey) else { return }
+        guard let keyCombo = KeyCombo(QWERTYKeyCode: keyCode, carbonModifiers: modifiers) else { return }
+        defaults.set(keyCombo.archive(), forKey: key)
     }
 
     func parse(with keyCombos: [String: Any], forKey key: String) -> (Int, Int)? {
