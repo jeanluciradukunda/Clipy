@@ -27,6 +27,19 @@ class HotKeyServiceSpec: QuickSpec {
 
                 expect(defaults.bool(forKey: Constants.Developer.hotkeysDisabled)) == true
             }
+
+            it("keeps a Dev build's saved shortcuts on at the next launch") {
+                let suiteName = "HotKeyServiceSpec.savedShortcuts.\(UUID().uuidString)"
+                let defaults = UserDefaults(suiteName: suiteName)!
+                defer { defaults.removePersistentDomain(forName: suiteName) }
+                defaults.set(KeyCombo(QWERTYKeyCode: 9, carbonModifiers: 768)?.archive(), forKey: Constants.HotKey.historyKeyCombo)
+                AppEnvironment.push(defaults: defaults)
+                defer { AppEnvironment.popLast() }
+
+                CPYUtilities.registerUserDefaultKeys()
+
+                expect(defaults.bool(forKey: Constants.Developer.hotkeysDisabled)) == false
+            }
         }
 
         describe("Migrate HotKey") {
@@ -66,6 +79,19 @@ class HotKeyServiceSpec: QuickSpec {
                 expect(service.snippetKeyCombo?.modifiers) == 768
                 expect(service.snippetKeyCombo?.doubledModifiers) == false
                 expect(service.snippetKeyCombo?.keyEquivalent.uppercased()) == "B"
+            }
+
+            it("keeps a saved shortcut and leaves the other slots empty in Clipy Dev") {
+                let defaults = AppEnvironment.current.defaults
+                defaults.set(KeyCombo(QWERTYKeyCode: 4, carbonModifiers: 2304)?.archive(), forKey: Constants.HotKey.historyKeyCombo)
+
+                let service = HotKeyService()
+                service.setupDefaultHotKeys()
+
+                expect(service.historyKeyCombo?.QWERTYKeyCode) == 4
+                expect(service.historyKeyCombo?.modifiers) == 2304
+                expect(service.snippetKeyCombo).to(beNil())
+                expect(service.mainKeyCombo).to(beNil())
             }
 
             it("Migrate customize settings") {
