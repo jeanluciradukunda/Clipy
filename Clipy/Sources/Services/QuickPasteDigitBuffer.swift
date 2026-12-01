@@ -46,6 +46,7 @@ final class QuickPasteDigitBuffer {
     private var activeMode: Mode?
     private var debounce: DispatchWorkItem?
     private var gestureMonitor: Any?
+    private var focusObservers = [NSObjectProtocol]()
 
     private static let escapeKeyCode: UInt16 = 53
 
@@ -54,6 +55,7 @@ final class QuickPasteDigitBuffer {
         if let monitor = gestureMonitor {
             NSEvent.removeMonitor(monitor)
         }
+        focusObservers.forEach(NotificationCenter.default.removeObserver)
     }
 
     /// Records one digit of the gesture.
@@ -123,6 +125,12 @@ final class QuickPasteDigitBuffer {
     /// never fires at all while ⌘ is held, so the panel cannot see either signal itself.
     private func startWatchingForGestureEnd() {
         guard gestureMonitor == nil else { return }
+        // Once focus leaves the panel, the local monitor misses the ⌘ release (another app) or
+        // sees one meant for another Clipy window, so the gesture is dropped instead.
+        let center = NotificationCenter.default
+        focusObservers = [NSWindow.didResignKeyNotification, NSApplication.didResignActiveNotification].map { name in
+            center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in self?.reset() }
+        }
         gestureMonitor = NSEvent.addLocalMonitorForEvents(matching: [.flagsChanged, .keyDown]) { [weak self] event in
             guard let self else { return event }
             if event.type == .keyDown {
@@ -139,6 +147,8 @@ final class QuickPasteDigitBuffer {
     }
 
     private func stopWatchingForGestureEnd() {
+        focusObservers.forEach(NotificationCenter.default.removeObserver)
+        focusObservers = []
         guard let monitor = gestureMonitor else { return }
         NSEvent.removeMonitor(monitor)
         gestureMonitor = nil

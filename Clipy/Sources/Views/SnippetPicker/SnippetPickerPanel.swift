@@ -328,7 +328,7 @@ class SnippetPickerViewModel: ObservableObject {
         let snippetIDs = visibleIDs.filter { id in
             folders.contains { $0.snippets.contains { $0.id == id } }
         }
-        guard index < snippetIDs.count else { return }
+        guard snippetIDs.indices.contains(index) else { return }
         selectedID = snippetIDs[index]
         pasteSnippet(withID: snippetIDs[index])
     }

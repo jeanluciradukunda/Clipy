@@ -21,6 +21,23 @@ class QuickPasteDigitBufferSpec: QuickSpec {
                 expect(resolved) == [15]
             }
 
+            for name in [NSWindow.didResignKeyNotification, NSApplication.didResignActiveNotification] {
+                it("drops the gesture when focus leaves the panel (\(name.rawValue))") {
+                    var resolved = [Int]()
+                    let buffer = QuickPasteDigitBuffer()
+                    buffer.onResolve = { resolved.append($0) }
+
+                    buffer.press("3", mode: .commandHold)
+                    NotificationCenter.default.post(name: name, object: nil)
+                    expect(buffer.pendingDigits).to(beEmpty())
+
+                    buffer.modifierReleased()
+                    buffer.press("1", mode: .commandHold)
+                    buffer.modifierReleased()
+                    expect(resolved) == [1]
+                }
+            }
+
             it("has no two-digit ceiling") {
                 var resolved = [Int]()
                 let buffer = QuickPasteDigitBuffer()
@@ -149,6 +166,16 @@ class QuickPasteDigitBufferSpec: QuickSpec {
 
                 expect(resolved).to(beEmpty())
                 expect(buffer.pendingDigits) == "3"
+            }
+        }
+
+        describe("snippet picker quick paste") {
+            it("ignores position 0 instead of reading index -1") {
+                MainActor.assumeIsolated {
+                    let model = SnippetPickerViewModel()
+                    model.pasteQuickIndex(-1)
+                    expect(model.selectedID) == ""
+                }
             }
         }
     }
