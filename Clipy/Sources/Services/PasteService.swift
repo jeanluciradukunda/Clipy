@@ -18,6 +18,8 @@ final class PasteService {
     // MARK: - Properties
     fileprivate let lock = NSRecursiveLock(name: "com.clipy-app.Clipy.Pastable")
     let pasteboard: NSPasteboard
+    /// Tests use it to change the pasteboard from another owner mid-rewrite.
+    var plainTextRewriteHook: ((PlainTextRewriteStage) -> Void)?
     fileprivate var isPastePlainText: Bool {
         guard AppEnvironment.current.defaults.bool(forKey: Constants.Beta.pastePlainText) else { return false }
 
@@ -99,17 +101,24 @@ extension PasteService {
 
     static let concealedType = NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType")
 
+    enum PlainTextRewriteStage { case afterRead, afterDeclare }
+
     /// Strips the formatting from what is on the pasteboard. A password manager's private markers stay on the
-    /// rewrite: without them the rewrite is a new, unmarked change that history would capture.
+    /// rewrite: without them the rewrite is a new, unmarked change that history would capture. Returns false, and
+    /// the caller must not paste, when another app changed the pasteboard during the rewrite.
     @discardableResult
     func rewriteAsPlainText() -> Bool {
         lock.lock(); defer { lock.unlock() }
 
-        guard let string = pasteboard.string(forType: .string) else { return false }
-        let markers = (pasteboard.types ?? []).filter { ClipService.privateMarkerTypes.contains($0) }
-        pasteboard.declareTypes([.string] + markers, owner: nil)
-        pasteboard.setString(string, forType: .string)
-        return true
+        let readCount = pasteboard.changeCount
+        guard let types = pasteboard.types, let string = pasteboard.string(forType: .string) else { return false }
+        plainTextRewriteHook?(.afterRead)
+        guard pasteboard.changeCount == readCount else { return false }
+        let markers = types.filter { ClipService.privateMarkerTypes.contains($0) }
+        let declaredCount = pasteboard.declareTypes([.string] + markers, owner: nil)
+        plainTextRewriteHook?(.afterDeclare)
+        guard pasteboard.changeCount == declaredCount else { return false }
+        return pasteboard.setString(string, forType: .string) && pasteboard.changeCount == declaredCount
     }
 
     func copyToPasteboard(with clip: CPYClip) {

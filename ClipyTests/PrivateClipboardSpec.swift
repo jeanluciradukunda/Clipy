@@ -126,6 +126,22 @@ class PrivateClipboardSpec: QuickSpec {
                 expect(ClipService.isMarkedPrivate(pasteboard.types ?? [])) == true
             }
 
+            for stage in [PasteService.PlainTextRewriteStage.afterRead, .afterDeclare] {
+                it("leaves another app's copy alone when it lands mid-rewrite (\(stage))") {
+                    pasteboard.declareTypes([.string, NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType")], owner: nil)
+                    pasteboard.setString("hunter2", forType: .string)
+                    let service = AppEnvironment.current.pasteService
+                    service.plainTextRewriteHook = { current in
+                        guard current == stage else { return }
+                        pasteboard.declareTypes([.png], owner: nil)
+                        pasteboard.setData(Data([0x89]), forType: .png)
+                    }
+                    expect(service.rewriteAsPlainText()) == false
+                    expect(pasteboard.data(forType: .png)) == Data([0x89])
+                    expect(pasteboard.types).toNot(contain(.string))
+                }
+            }
+
             it("leaves ordinary text capturable") {
                 pasteboard.declareTypes([.string, .rtf], owner: nil)
                 pasteboard.setString("hello", forType: .string)
