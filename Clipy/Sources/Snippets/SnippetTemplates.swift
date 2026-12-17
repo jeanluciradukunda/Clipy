@@ -7,6 +7,7 @@
 //
 
 import Foundation
+import RealmSwift
 
 struct TemplateParameter: Identifiable {
     let id = UUID().uuidString
@@ -345,5 +346,33 @@ struct SnippetTemplateLibrary {
 
     static func templates(in category: String) -> [SnippetTemplate] {
         templates.filter { $0.category == category }
+    }
+}
+
+extension SnippetTemplateLibrary {
+    /// Bodies an earlier release installed that are no longer safe to run, keyed to the template that replaces them.
+    static let retiredBodies: [String: String] = [
+        """
+        #!/bin/bash
+        TIMESTAMP="$CLIPBOARD"
+        # Handle millisecond timestamps
+        if [ ${#TIMESTAMP} -gt 10 ]; then
+            TIMESTAMP=$((TIMESTAMP / 1000))
+        fi
+        date -r "$TIMESTAMP" "+%Y-%m-%d %H:%M:%S %Z" 2>/dev/null || echo "[Invalid timestamp]"
+        """: "Epoch to Date"
+    ]
+
+    /// Gives each installed script snippet whose body is exactly a retired one the current body; edited copies are
+    /// left alone.
+    @discardableResult
+    static func upgradeRetiredBodies(in realm: Realm) -> Int {
+        let replacements = retiredBodies.compactMapValues { name in templates.first { $0.name == name }?.content }
+        let stale = Array(realm.objects(CPYSnippet.self)
+            .filter("snippetType == %d", CPYSnippet.SnippetType.script.rawValue))
+            .filter { replacements[$0.content] != nil }
+        guard !stale.isEmpty else { return 0 }
+        realm.transaction { stale.forEach { $0.content = replacements[$0.content] ?? $0.content } }
+        return stale.count
     }
 }

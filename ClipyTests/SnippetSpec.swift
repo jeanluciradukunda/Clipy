@@ -46,6 +46,40 @@ class SnippetSpec: QuickSpec {
             }
         }
 
+        describe("Installed templates with a retired body") {
+            func installed(_ content: String) -> CPYSnippet {
+                let folder = CPYFolder()
+                let snippet = CPYSnippet()
+                snippet.type = .script
+                snippet.content = content
+                folder.snippets.append(snippet)
+                let realm = try! Realm()
+                realm.transaction { realm.add(folder) }
+                return snippet
+            }
+            let retired = SnippetTemplateLibrary.retiredBodies.first { $0.value == "Epoch to Date" }!.key
+            let current = SnippetTemplateLibrary.templates.first { $0.name == "Epoch to Date" }!.content
+
+            it("gives an Epoch to Date snippet installed with the old body the current one") {
+                let snippet = installed(retired)
+                expect(SnippetTemplateLibrary.upgradeRetiredBodies(in: try! Realm())) == 1
+                expect(snippet.content) == current
+            }
+
+            it("leaves an edited copy and an unrelated snippet alone") {
+                let edited = installed(retired + "\n# mine")
+                let other = installed("echo hello")
+                expect(SnippetTemplateLibrary.upgradeRetiredBodies(in: try! Realm())) == 0
+                expect(edited.content) == retired + "\n# mine"
+                expect(other.content) == "echo hello"
+            }
+
+            it("records the body the Epoch to Date template shipped with before the fix") {
+                expect(retired).to(contain("TIMESTAMP=$((TIMESTAMP / 1000))"))
+                expect(retired).toNot(equal(current))
+            }
+        }
+
         describe("Sync database") {
 
             it("Merge snippet") {
