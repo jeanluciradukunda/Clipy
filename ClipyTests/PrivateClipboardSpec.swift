@@ -171,6 +171,9 @@ class PrivateClipboardSpec: QuickSpec {
             func queued(after write: (NSPasteboard) -> Void) -> [String] {
                 let pasteboard = NSPasteboard(name: NSPasteboard.Name("com.clipy-app.Clipy.tests.\(UUID().uuidString)"))
                 defer { pasteboard.releaseGlobally() }
+                // Skip tokens are change counts, and every test pasteboard starts its count afresh
+                AppEnvironment.push(clipService: ClipService())
+                defer { AppEnvironment.popLast() }
                 let queue = ClipboardQueueService.shared
                 queue.clearQueue()
                 defer { queue.clearQueue() }
@@ -183,6 +186,37 @@ class PrivateClipboardSpec: QuickSpec {
                 let contents = queued { pasteboard in
                     pasteboard.declareTypes([.string, NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType")], owner: nil)
                     pasteboard.setString("hunter2", forType: .string)
+                }
+                expect(contents).to(beEmpty())
+            }
+
+            it("does not queue a copy from an excluded password manager") {
+                let onePassword = CPYAppInfo(info: [kCFBundleIdentifierKey as String: "com.1password.1password" as AnyObject,
+                                                    kCFBundleNameKey as String: "1Password" as AnyObject])!
+                AppEnvironment.push(excludeAppService: ExcludeAppService(applications: [onePassword]))
+                defer { AppEnvironment.popLast() }
+                let contents = queued { pasteboard in
+                    pasteboard.declareTypes([.string, NSPasteboard.PasteboardType("com.agilebits.onepassword")], owner: nil)
+                    pasteboard.setString("hunter2", forType: .string)
+                }
+                expect(contents).to(beEmpty())
+            }
+
+            it("does not queue Clipy's own ephemeral paste") {
+                let contents = queued { pasteboard in
+                    pasteboard.declareTypes([.string], owner: nil)
+                    pasteboard.setString("script output", forType: .string)
+                    AppEnvironment.current.clipService.skipNextCapture(on: pasteboard)
+                }
+                expect(contents).to(beEmpty())
+            }
+
+            it("does not queue Clipy's own ephemeral paste after history used its skip token") {
+                let contents = queued { pasteboard in
+                    pasteboard.declareTypes([.string], owner: nil)
+                    pasteboard.setString("script output", forType: .string)
+                    AppEnvironment.current.clipService.skipNextCapture(on: pasteboard)
+                    _ = AppEnvironment.current.clipService.shouldSkipCapture(on: pasteboard)
                 }
                 expect(contents).to(beEmpty())
             }

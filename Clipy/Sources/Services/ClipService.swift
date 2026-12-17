@@ -31,22 +31,33 @@ final class ClipService {
     /// Specific pasteboard change counts that should be skipped (not saved to history).
     /// Used by ephemeral paste to prevent secrets from being stored.
     private var skippedChangeCounts = Set<Int>()
+    /// Tokens history already used, kept briefly because collect mode polls on its own timer.
+    private var consumedSkipCounts = [Int]()
     private let skipLock = NSLock()
 
     /// Skip the clipboard change already on the pasteboard (ephemeral paste): call it after writing.
-    func skipNextCapture() {
-        let nextChangeCount = NSPasteboard.general.changeCount
+    func skipNextCapture(on pasteboard: NSPasteboard = .general) {
+        let nextChangeCount = pasteboard.changeCount
         skipLock.lock()
         skippedChangeCounts.insert(nextChangeCount)
         skipLock.unlock()
     }
 
+    /// Whether Clipy's own paste set a skip token for this change, without consuming it: collect mode reads the
+    /// token history still needs.
+    func isSkippedChange(_ changeCount: Int) -> Bool {
+        skipLock.lock()
+        defer { skipLock.unlock() }
+        return skippedChangeCounts.contains(changeCount) || consumedSkipCounts.contains(changeCount)
+    }
+
     /// Check and consume a skip token. Returns true if this capture should be skipped.
-    func shouldSkipCapture() -> Bool {
-        let current = NSPasteboard.general.changeCount
+    func shouldSkipCapture(on pasteboard: NSPasteboard = .general) -> Bool {
+        let current = pasteboard.changeCount
         skipLock.lock()
         defer { skipLock.unlock() }
         if skippedChangeCounts.remove(current) != nil {
+            consumedSkipCounts = Array((consumedSkipCounts + [current]).suffix(16))
             return true
         }
         return false

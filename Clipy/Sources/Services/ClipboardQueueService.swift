@@ -126,6 +126,12 @@ final class ClipboardQueueService: ObservableObject {
 
     func capture(from pasteboard: NSPasteboard) {
         if ClipService.isMarkedPrivate(pasteboard.types ?? []) { return }
+        // The same gate as history: Clipy's own ephemeral pastes and excluded apps stay out of the queue too
+        if AppEnvironment.current.clipService.isSkippedChange(pasteboard.changeCount) { return }
+        let excludeApps = AppEnvironment.current.excludeAppService
+        if excludeApps.frontProcessIsExcludedApplication() || excludeApps.copiedProcessIsExcludedApplications(pasteboard: pasteboard) {
+            return
+        }
         guard let string = pasteboard.string(forType: .string), !string.isEmpty else { return }
 
         // Don't add duplicates of the last item
