@@ -1357,6 +1357,8 @@ class ModernSnippetsWindowController: NSWindowController {
     }
 
     override func showWindow(_ sender: Any?) {
+        // An unlock from the picker or a folder hotkey must not carry into the editor
+        VaultAuthService.shared.lockAll()
         let hostView = NSHostingView(rootView: ModernSnippetsEditorView(onClose: { [weak self] in
             self?.close()
         }).defaultAppStorage(AppEnvironment.current.defaults))

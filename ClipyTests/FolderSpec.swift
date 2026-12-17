@@ -420,6 +420,55 @@ class FolderSpec: QuickSpec {
                 expect(selected) == vault.identifier
             }
 
+            it("locks every vault when the snippet picker closes") {
+                let unlocked: Bool = MainActor.assumeIsolated {
+                    VaultAuthService.shared.authenticate(folderID: "vault-3") { _ in }
+                    SnippetPickerWindowController.shared.dismiss()
+                    return VaultAuthService.shared.isUnlocked("vault-3")
+                }
+                expect(unlocked) == false
+            }
+
+            it("opens the snippet editor with every vault locked") {
+                let unlocked: Bool = MainActor.assumeIsolated {
+                    VaultAuthService.shared.authenticate(folderID: "vault-4") { _ in }
+                    ModernSnippetsWindowController.shared.showWindow(nil)
+                    defer { ModernSnippetsWindowController.shared.close() }
+                    return VaultAuthService.shared.isUnlocked("vault-4")
+                }
+                expect(unlocked) == false
+            }
+
+            it("pastes a vault script's output after the picker closes, then locks the vault") {
+                let pasteboard = NSPasteboard(name: NSPasteboard.Name("com.clipy-app.Clipy.tests.\(UUID().uuidString)"))
+                let pastesWithCommand = AppEnvironment.current.defaults.bool(forKey: Constants.UserDefaults.inputPasteCommand)
+                AppEnvironment.current.defaults.set(false, forKey: Constants.UserDefaults.inputPasteCommand)
+                AppEnvironment.push(pasteService: PasteService(pasteboard: pasteboard))
+                defer {
+                    AppEnvironment.popLast()
+                    pasteboard.releaseGlobally()
+                    AppEnvironment.current.defaults.set(pastesWithCommand, forKey: Constants.UserDefaults.inputPasteCommand)
+                }
+                let folder = CPYFolder()
+                folder.isVault = true
+                let snippet = CPYSnippet()
+                snippet.type = .script
+                snippet.isEphemeral = false
+                snippet.content = "printf vault-output"
+                folder.snippets.append(snippet)
+                let realm = try! Realm()
+                realm.transaction { realm.add(folder) }
+
+                MainActor.assumeIsolated {
+                    let model = SnippetPickerViewModel()
+                    model.load()
+                    VaultAuthService.shared.authenticate(folderID: folder.identifier) { _ in }
+                    model.pasteSnippet(withID: snippet.identifier)
+                }
+                expect(pasteboard.string(forType: .string)).toEventually(equal("vault-output"), timeout: .seconds(5))
+                expect(MainActor.assumeIsolated { VaultAuthService.shared.isUnlocked(folder.identifier) }).toEventually(beFalse())
+            }
+
             it("ignores an authentication that finishes after a lock") {
                 var pending: ((Bool) -> Void)?
                 let unlocked: Bool = MainActor.assumeIsolated {
