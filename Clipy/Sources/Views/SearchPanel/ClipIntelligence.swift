@@ -204,7 +204,13 @@ struct ContentDetector {
 // MARK: - Snippet Variable Processor
 
 struct SnippetVariableProcessor {
-    static func process(_ content: String) -> String {
+    /// Whether the snippet pastes the current clipboard while a password manager has it marked private.
+    static func readsPrivateClipboard(_ content: String,
+                                      pasteboard: NSPasteboard = AppEnvironment.current.pasteService.pasteboard) -> Bool {
+        content.contains("%CLIPBOARD%") && ClipService.isMarkedPrivate(pasteboard.types ?? [])
+    }
+
+    static func process(_ content: String, pasteboard: NSPasteboard = AppEnvironment.current.pasteService.pasteboard) -> String {
         var result = content
         let now = Date()
 
@@ -234,7 +240,7 @@ struct SnippetVariableProcessor {
 
         // Clipboard content (current clipboard before snippet paste)
         if result.contains("%CLIPBOARD%") {
-            let clipboard = NSPasteboard.general.string(forType: .string) ?? ""
+            let clipboard = pasteboard.string(forType: .string) ?? ""
             result = result.replacingOccurrences(of: "%CLIPBOARD%", with: clipboard)
         }
 

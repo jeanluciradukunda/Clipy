@@ -78,6 +78,35 @@ class PrivateClipboardSpec: QuickSpec {
                 expect(ClipService.isMarkedPrivate(pasteboard.types ?? [])) == true
             }
 
+            func copyConcealed(_ secret: String) {
+                pasteboard.declareTypes([.string, NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType")], owner: nil)
+                pasteboard.setString(secret, forType: .string)
+            }
+
+            it("keeps a concealed clipboard private when a snippet pastes it through %CLIPBOARD%") {
+                copyConcealed("hunter2")
+                select(snippet(in: false, content: "pw: %CLIPBOARD%"))
+                expect(pasteboard.string(forType: .string)) == "pw: hunter2"
+                expect(ClipService.isMarkedPrivate(pasteboard.types ?? [])) == true
+            }
+
+            it("leaves a %CLIPBOARD% snippet capturable when the clipboard is ordinary") {
+                pasteboard.declareTypes([.string], owner: nil)
+                pasteboard.setString("hello", forType: .string)
+                select(snippet(in: false, content: "said: %CLIPBOARD%"))
+                expect(pasteboard.string(forType: .string)) == "said: hello"
+                expect(ClipService.isMarkedPrivate(pasteboard.types ?? [])) == false
+            }
+
+            for ephemeral in [true, false] {
+                it("marks a script's output when the clipboard it could read was concealed (ephemeral \(ephemeral))") {
+                    copyConcealed("hunter2")
+                    select(snippet(in: false, type: .script, content: "printf 'got %s' \"$CLIPBOARD\"", ephemeral: ephemeral))
+                    expect(pasteboard.string(forType: .string)).toEventually(equal("got hunter2"), timeout: .seconds(5))
+                    expect(ClipService.isMarkedPrivate(pasteboard.types ?? [])) == true
+                }
+            }
+
             it("leaves an ordinary snippet capturable") {
                 select(snippet(in: false, content: "plain text"))
                 expect(pasteboard.string(forType: .string)) == "plain text"

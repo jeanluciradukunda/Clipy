@@ -298,15 +298,16 @@ class SnippetPickerViewModel: ObservableObject {
                             let detail = result.error ?? "No error output"
                             Self.showScriptError("Script failed (exit \(result.exitCode)): \(detail)")
                         } else if ephemeral {
-                            AppEnvironment.current.pasteService.pasteEphemeral(with: result.output, concealed: concealed)
+                            AppEnvironment.current.pasteService.pasteEphemeral(with: result.output, concealed: concealed || result.clipboardWasPrivate)
                         } else {
-                            AppEnvironment.current.pasteService.copyToPasteboard(with: result.output, concealed: concealed)
+                            AppEnvironment.current.pasteService.copyToPasteboard(with: result.output, concealed: concealed || result.clipboardWasPrivate)
                             AppEnvironment.current.pasteService.paste()
                         }
                     }
                 } else {
+                    let concealed = folder.isVault || SnippetVariableProcessor.readsPrivateClipboard(snippet.content)
                     let processed = SnippetVariableProcessor.process(snippet.content)
-                    AppEnvironment.current.pasteService.copyToPasteboard(with: processed, concealed: folder.isVault)
+                    AppEnvironment.current.pasteService.copyToPasteboard(with: processed, concealed: concealed)
                     SnippetPickerWindowController.shared.dismissAndPaste()
                 }
                 return
