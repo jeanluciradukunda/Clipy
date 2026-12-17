@@ -282,15 +282,15 @@ class SnippetPickerViewModel: ObservableObject {
                     let ephemeral = snippet.isEphemeral
                     let concealed = folder.isVault
                     let vaultFolderID = folder.isVault ? folder.id : nil
+                    SnippetPickerWindowController.shared.dismiss()
+                    // The script's grant: taken after the relock, so any later lock withdraws it
                     let generation = VaultAuthService.shared.lockGeneration
-                    SnippetPickerWindowController.shared.dismiss(relocking: vaultFolderID == nil)
                     ScriptExecutionService.execute(
                         script: snippet.content,
                         shell: snippet.scriptShell,
                         timeout: TimeInterval(snippet.scriptTimeout)
                     ) { result in
-                        defer { if vaultFolderID != nil { VaultAuthService.shared.lockAll() } }
-                        if let vaultFolderID, !VaultAuthService.shared.isStillUnlocked(vaultFolderID, since: generation) {
+                        if vaultFolderID != nil, VaultAuthService.shared.lockGeneration != generation {
                             return
                         }
                         if result.timedOut {
@@ -728,11 +728,11 @@ class SnippetPickerWindowController: NSWindowController, NSWindowDelegate {
         panel.makeKey()
     }
 
-    /// A vault unlocked here is for this picker session only; a vault script relocks once its output is pasted.
-    func dismiss(relocking: Bool = true) {
+    /// A vault unlocked here is for this picker session only.
+    func dismiss() {
         window?.orderOut(nil)
         window?.contentView = nil
-        if relocking { VaultAuthService.shared.lockAll() }
+        VaultAuthService.shared.lockAll()
     }
 
     func dismissAndPaste() {
