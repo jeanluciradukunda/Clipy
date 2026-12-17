@@ -99,6 +99,19 @@ extension PasteService {
 
     static let concealedType = NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType")
 
+    /// Strips the formatting from what is on the pasteboard. A password manager's private markers stay on the
+    /// rewrite: without them the rewrite is a new, unmarked change that history would capture.
+    @discardableResult
+    func rewriteAsPlainText() -> Bool {
+        lock.lock(); defer { lock.unlock() }
+
+        guard let string = pasteboard.string(forType: .string) else { return false }
+        let markers = (pasteboard.types ?? []).filter { ClipService.privateMarkerTypes.contains($0) }
+        pasteboard.declareTypes([.string] + markers, owner: nil)
+        pasteboard.setString(string, forType: .string)
+        return true
+    }
+
     func copyToPasteboard(with clip: CPYClip) {
         lock.lock(); defer { lock.unlock() }
 
