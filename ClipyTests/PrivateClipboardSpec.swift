@@ -167,6 +167,10 @@ class PrivateClipboardSpec: QuickSpec {
             }
         }
 
+        collectModeSpecs()
+    }
+
+    private class func collectModeSpecs() {
         describe("Collect mode") {
             func queued(after write: (NSPasteboard) -> Void) -> [String] {
                 let pasteboard = NSPasteboard(name: NSPasteboard.Name("com.clipy-app.Clipy.tests.\(UUID().uuidString)"))
@@ -219,6 +223,25 @@ class PrivateClipboardSpec: QuickSpec {
                     _ = AppEnvironment.current.clipService.shouldSkipCapture(on: pasteboard)
                 }
                 expect(contents).to(beEmpty())
+            }
+
+            it("does not queue a concealed copy that lands between the marker read and the text read") {
+                var board: NSPasteboard?
+                var landed = false
+                ClipService.snapshotReadHook = {
+                    guard !landed, let board else { return }
+                    landed = true
+                    board.declareTypes([.string, NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType")], owner: nil)
+                    board.setString("hunter2", forType: .string)
+                }
+                defer { ClipService.snapshotReadHook = nil }
+                let contents = queued { pasteboard in
+                    board = pasteboard
+                    pasteboard.declareTypes([.string], owner: nil)
+                    pasteboard.setString("hello", forType: .string)
+                }
+                expect(landed) == true
+                expect(contents).toNot(contain("hunter2"))
             }
 
             it("does not queue an ephemeral paste the poll sees before its skip token") {
