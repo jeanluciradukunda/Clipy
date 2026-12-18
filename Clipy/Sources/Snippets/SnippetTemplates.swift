@@ -363,16 +363,26 @@ extension SnippetTemplateLibrary {
         """: "Epoch to Date"
     ]
 
+    /// Tests use it to change a snippet from elsewhere between the first look and the write.
+    static var upgradeWriteHook: (() -> Void)?
+
     /// Gives each installed script snippet whose body is exactly a retired one the current body; edited copies are
     /// left alone.
     @discardableResult
-    static func upgradeRetiredBodies(in realm: Realm) -> Int {
+    static func upgradeRetiredBodies(in realm: Realm) throws -> Int {
         let replacements = retiredBodies.compactMapValues { name in templates.first { $0.name == name }?.content }
-        let stale = Array(realm.objects(CPYSnippet.self)
-            .filter("snippetType == %d", CPYSnippet.SnippetType.script.rawValue))
-            .filter { replacements[$0.content] != nil }
-        guard !stale.isEmpty else { return 0 }
-        realm.transaction { stale.forEach { $0.content = replacements[$0.content] ?? $0.content } }
-        return stale.count
+        func stale() -> [CPYSnippet] {
+            Array(realm.objects(CPYSnippet.self).filter("snippetType == %d", CPYSnippet.SnippetType.script.rawValue))
+                .filter { replacements[$0.content] != nil }
+        }
+        guard !stale().isEmpty else { return 0 }
+        upgradeWriteHook?()
+        var upgraded = 0
+        try realm.write {
+            let current = stale()
+            current.forEach { $0.content = replacements[$0.content] ?? $0.content }
+            upgraded = current.count
+        }
+        return upgraded
     }
 }
