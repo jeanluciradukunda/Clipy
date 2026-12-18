@@ -99,6 +99,77 @@ class PrivateClipboardSpec: QuickSpec {
             }
         }
 
+        describe("Paste as Plain Text") {
+            var pasteboard: NSPasteboard!
+            var pastesWithCommand: Bool!
+
+            beforeEach {
+                pastesWithCommand = AppEnvironment.current.defaults.bool(forKey: Constants.UserDefaults.inputPasteCommand)
+                AppEnvironment.current.defaults.set(false, forKey: Constants.UserDefaults.inputPasteCommand)
+                pasteboard = NSPasteboard(name: NSPasteboard.Name("com.clipy-app.Clipy.tests.\(UUID().uuidString)"))
+                AppEnvironment.push(pasteService: PasteService(pasteboard: pasteboard))
+            }
+
+            afterEach {
+                AppEnvironment.popLast()
+                pasteboard.releaseGlobally()
+                AppEnvironment.current.defaults.set(pastesWithCommand, forKey: Constants.UserDefaults.inputPasteCommand)
+            }
+
+            it("keeps a password manager's concealed marker, so history still skips the copy") {
+                pasteboard.declareTypes([.string, .rtf, NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType")], owner: nil)
+                pasteboard.setString("hunter2", forType: .string)
+                pasteboard.setData(Data("{\\rtf1 hunter2}".utf8), forType: .rtf)
+                AppDelegate().pasteAsPlainText()
+                expect(pasteboard.string(forType: .string)) == "hunter2"
+                expect(pasteboard.types).toNot(contain(.rtf))
+                expect(ClipService.isMarkedPrivate(pasteboard.types ?? [])) == true
+            }
+
+            for stage in [PasteService.PlainTextRewriteStage.beforeClear, .afterClear] {
+                it("leaves another app's copy alone when it lands mid-rewrite (\(stage))") {
+                    pasteboard.declareTypes([.string, NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType")], owner: nil)
+                    pasteboard.setString("hunter2", forType: .string)
+                    let service = AppEnvironment.current.pasteService
+                    service.plainTextRewriteHook = { current in
+                        guard current == stage else { return }
+                        pasteboard.declareTypes([.png], owner: nil)
+                        pasteboard.setData(Data([0x89]), forType: .png)
+                    }
+                    expect(service.rewriteAsPlainText()) == false
+                    expect(pasteboard.data(forType: .png)) == Data([0x89])
+                    expect(pasteboard.types).toNot(contain(.string))
+                }
+            }
+
+            it("never leaves the text on the clipboard without its marker when a copy lands at the write") {
+                pasteboard.declareTypes([.string, NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType")], owner: nil)
+                pasteboard.setString("hunter2", forType: .string)
+                let service = AppEnvironment.current.pasteService
+                service.plainTextRewriteHook = { current in
+                    guard current == .beforeWrite else { return }
+                    pasteboard.declareTypes([.png], owner: nil)
+                    pasteboard.setData(Data([0x89]), forType: .png)
+                }
+                expect(service.rewriteAsPlainText()) == false
+                expect(pasteboard.data(forType: .png)) == Data([0x89])
+                let unmarked = (pasteboard.pasteboardItems ?? []).filter {
+                    $0.types.contains(.string) && !ClipService.isMarkedPrivate($0.types)
+                }
+                expect(unmarked).to(beEmpty())
+            }
+
+            it("leaves ordinary text capturable") {
+                pasteboard.declareTypes([.string, .rtf], owner: nil)
+                pasteboard.setString("hello", forType: .string)
+                pasteboard.setData(Data("{\\rtf1 hello}".utf8), forType: .rtf)
+                AppDelegate().pasteAsPlainText()
+                expect(pasteboard.string(forType: .string)) == "hello"
+                expect(pasteboard.types).toNot(contain(.rtf))
+                expect(ClipService.isMarkedPrivate(pasteboard.types ?? [])) == false
+            }
+        }
+
         describe("Collect mode") {
             func queued(after write: (NSPasteboard) -> Void) -> [String] {
                 let pasteboard = NSPasteboard(name: NSPasteboard.Name("com.clipy-app.Clipy.tests.\(UUID().uuidString)"))

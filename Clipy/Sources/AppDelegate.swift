@@ -66,12 +66,9 @@ class AppDelegate: NSObject, NSMenuItemValidation {
     }
 
     @objc func pasteAsPlainText() {
-        let pasteboard = NSPasteboard.general
-        guard let string = pasteboard.string(forType: .string) else { return }
-        // Re-set as plain text only, stripping all formatting
-        pasteboard.clearContents()
-        pasteboard.setString(string, forType: .string)
-        AppEnvironment.current.pasteService.paste()
+        let pasteService = AppEnvironment.current.pasteService
+        guard pasteService.rewriteAsPlainText() else { return }
+        pasteService.paste()
     }
 
     @objc func startCollectMode() {
