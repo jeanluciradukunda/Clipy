@@ -78,6 +78,74 @@ class PrivateClipboardSpec: QuickSpec {
                 expect(ClipService.isMarkedPrivate(pasteboard.types ?? [])) == true
             }
 
+            func copyConcealed(_ secret: String) {
+                pasteboard.declareTypes([.string, NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType")], owner: nil)
+                pasteboard.setString(secret, forType: .string)
+            }
+
+            it("keeps a concealed clipboard private when a snippet pastes it through %CLIPBOARD%") {
+                copyConcealed("hunter2")
+                select(snippet(in: false, content: "pw: %CLIPBOARD%"))
+                expect(pasteboard.string(forType: .string)) == "pw: hunter2"
+                expect(ClipService.isMarkedPrivate(pasteboard.types ?? [])) == true
+            }
+
+            it("leaves a %CLIPBOARD% snippet capturable when the clipboard is ordinary") {
+                pasteboard.declareTypes([.string], owner: nil)
+                pasteboard.setString("hello", forType: .string)
+                select(snippet(in: false, content: "said: %CLIPBOARD%"))
+                expect(pasteboard.string(forType: .string)) == "said: hello"
+                expect(ClipService.isMarkedPrivate(pasteboard.types ?? [])) == false
+            }
+
+            for ephemeral in [true, false] {
+                it("marks a script's output when the clipboard it could read was concealed (ephemeral \(ephemeral))") {
+                    copyConcealed("hunter2")
+                    select(snippet(in: false, type: .script, content: "printf 'got %s' \"$CLIPBOARD\"", ephemeral: ephemeral))
+                    expect(pasteboard.string(forType: .string)).toEventually(equal("got hunter2"), timeout: .seconds(5))
+                    expect(ClipService.isMarkedPrivate(pasteboard.types ?? [])) == true
+                }
+            }
+
+            context("when a concealed copy lands between the marker read and the text read") {
+                beforeEach {
+                    pasteboard.declareTypes([.string], owner: nil)
+                    pasteboard.setString("hello", forType: .string)
+                    var landed = false
+                    ClipService.snapshotReadHook = {
+                        guard !landed else { return }
+                        landed = true
+                        copyConcealed("hunter2")
+                    }
+                }
+                afterEach { ClipService.snapshotReadHook = nil }
+
+                it("keeps a %CLIPBOARD% snippet private") {
+                    select(snippet(in: false, content: "pw: %CLIPBOARD%"))
+                    expect(pasteboard.string(forType: .string)) == "pw: hunter2"
+                    expect(ClipService.isMarkedPrivate(pasteboard.types ?? [])) == true
+                }
+
+                for ephemeral in [true, false] {
+                    it("keeps a script's output private (ephemeral \(ephemeral))") {
+                        select(snippet(in: false, type: .script, content: "printf 'got %s' \"$CLIPBOARD\"", ephemeral: ephemeral))
+                        expect(pasteboard.string(forType: .string)).toEventually(equal("got hunter2"), timeout: .seconds(5))
+                        expect(ClipService.isMarkedPrivate(pasteboard.types ?? [])) == true
+                    }
+                }
+            }
+
+            it("treats the clipboard as private when copies keep landing mid-read") {
+                pasteboard.declareTypes([.string], owner: nil)
+                pasteboard.setString("hello", forType: .string)
+                ClipService.snapshotReadHook = {
+                    pasteboard.declareTypes([.string], owner: nil)
+                    pasteboard.setString("again", forType: .string)
+                }
+                defer { ClipService.snapshotReadHook = nil }
+                expect(ClipService.snapshot(of: pasteboard).isPrivate) == true
+            }
+
             it("leaves an ordinary snippet capturable") {
                 select(snippet(in: false, content: "plain text"))
                 expect(pasteboard.string(forType: .string)) == "plain text"
@@ -99,15 +167,22 @@ class PrivateClipboardSpec: QuickSpec {
             }
         }
 
+        collectModeSpecs()
+    }
+
+    private class func collectModeSpecs() {
         describe("Collect mode") {
             func queued(after write: (NSPasteboard) -> Void) -> [String] {
                 let pasteboard = NSPasteboard(name: NSPasteboard.Name("com.clipy-app.Clipy.tests.\(UUID().uuidString)"))
                 defer { pasteboard.releaseGlobally() }
+                // Skip tokens are change counts, and every test pasteboard starts its count afresh
+                AppEnvironment.push(clipService: ClipService())
+                defer { AppEnvironment.popLast() }
                 let queue = ClipboardQueueService.shared
                 queue.clearQueue()
                 defer { queue.clearQueue() }
                 write(pasteboard)
-                queue.capture(from: pasteboard)
+                MainActor.assumeIsolated { queue.capture(from: pasteboard) }
                 return queue.queue.map { $0.content }
             }
 
@@ -117,6 +192,84 @@ class PrivateClipboardSpec: QuickSpec {
                     pasteboard.setString("hunter2", forType: .string)
                 }
                 expect(contents).to(beEmpty())
+            }
+
+            it("does not queue a copy from an excluded password manager") {
+                let onePassword = CPYAppInfo(info: [kCFBundleIdentifierKey as String: "com.1password.1password" as AnyObject,
+                                                    kCFBundleNameKey as String: "1Password" as AnyObject])!
+                AppEnvironment.push(excludeAppService: ExcludeAppService(applications: [onePassword]))
+                defer { AppEnvironment.popLast() }
+                let contents = queued { pasteboard in
+                    pasteboard.declareTypes([.string, NSPasteboard.PasteboardType("com.agilebits.onepassword")], owner: nil)
+                    pasteboard.setString("hunter2", forType: .string)
+                }
+                expect(contents).to(beEmpty())
+            }
+
+            it("does not queue Clipy's own ephemeral paste") {
+                let contents = queued { pasteboard in
+                    pasteboard.declareTypes([.string], owner: nil)
+                    pasteboard.setString("script output", forType: .string)
+                    AppEnvironment.current.clipService.skipNextCapture(on: pasteboard)
+                }
+                expect(contents).to(beEmpty())
+            }
+
+            it("does not queue Clipy's own ephemeral paste after history used its skip token") {
+                let contents = queued { pasteboard in
+                    pasteboard.declareTypes([.string], owner: nil)
+                    pasteboard.setString("script output", forType: .string)
+                    AppEnvironment.current.clipService.skipNextCapture(on: pasteboard)
+                    _ = AppEnvironment.current.clipService.shouldSkipCapture(on: pasteboard)
+                }
+                expect(contents).to(beEmpty())
+            }
+
+            it("does not queue a concealed copy that lands between the marker read and the text read") {
+                var board: NSPasteboard?
+                var landed = false
+                ClipService.snapshotReadHook = {
+                    guard !landed, let board else { return }
+                    landed = true
+                    board.declareTypes([.string, NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType")], owner: nil)
+                    board.setString("hunter2", forType: .string)
+                }
+                defer { ClipService.snapshotReadHook = nil }
+                let contents = queued { pasteboard in
+                    board = pasteboard
+                    pasteboard.declareTypes([.string], owner: nil)
+                    pasteboard.setString("hello", forType: .string)
+                }
+                expect(landed) == true
+                expect(contents).toNot(contain("hunter2"))
+            }
+
+            it("does not queue an ephemeral paste the poll sees before its skip token") {
+                let pasteboard = NSPasteboard(name: NSPasteboard.Name("com.clipy-app.Clipy.tests.\(UUID().uuidString)"))
+                let service = PasteService(pasteboard: pasteboard)
+                let defaults = AppEnvironment.current.defaults
+                let pastesWithCommand = defaults.bool(forKey: Constants.UserDefaults.inputPasteCommand)
+                let clearSeconds = defaults.integer(forKey: Constants.UserDefaults.ephemeralAutoClearSeconds)
+                defaults.set(false, forKey: Constants.UserDefaults.inputPasteCommand)
+                defaults.set(0, forKey: Constants.UserDefaults.ephemeralAutoClearSeconds)
+                AppEnvironment.push(pasteService: service)
+                AppEnvironment.push(clipService: ClipService())
+                let queue = ClipboardQueueService.shared
+                defer {
+                    queue.stopCollecting()
+                    queue.clearQueue()
+                    AppEnvironment.popLast()
+                    AppEnvironment.popLast()
+                    pasteboard.releaseGlobally()
+                    defaults.set(pastesWithCommand, forKey: Constants.UserDefaults.inputPasteCommand)
+                    defaults.set(clearSeconds, forKey: Constants.UserDefaults.ephemeralAutoClearSeconds)
+                }
+                queue.startCollecting()
+                // Longer than a few collect polls, between the write and the skip token
+                service.ephemeralWriteHook = { Thread.sleep(forTimeInterval: 0.6) }
+                service.pasteEphemeral(with: "script output")
+                service.ephemeralWriteHook = nil
+                expect(queue.queue.map { $0.content }).toNever(contain("script output"), until: .milliseconds(800))
             }
 
             it("queues ordinary text") {

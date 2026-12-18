@@ -18,6 +18,8 @@ final class PasteService {
     // MARK: - Properties
     fileprivate let lock = NSRecursiveLock(name: "com.clipy-app.Clipy.Pastable")
     let pasteboard: NSPasteboard
+    /// Tests use it to stall between an ephemeral write and its skip token.
+    var ephemeralWriteHook: (() -> Void)?
     fileprivate var isPastePlainText: Bool {
         guard AppEnvironment.current.defaults.bool(forKey: Constants.Beta.pastePlainText) else { return false }
 
@@ -144,8 +146,9 @@ extension PasteService {
     /// pasteboard after a delay.
     func pasteEphemeral(with string: String, concealed: Bool = false) {
         copyToPasteboard(with: string, concealed: concealed)
+        ephemeralWriteHook?()
         // After the write: writing bumps the change count the skip token must match
-        AppEnvironment.current.clipService.skipNextCapture()
+        AppEnvironment.current.clipService.skipNextCapture(on: pasteboard)
         let ephemeralChangeCount = pasteboard.changeCount
         paste()
 
@@ -156,7 +159,7 @@ extension PasteService {
                 // Only clear if the pasteboard has not changed since we wrote the ephemeral content
                 if pasteboard.changeCount == ephemeralChangeCount {
                     pasteboard.clearContents()
-                    AppEnvironment.current.clipService.skipNextCapture()
+                    AppEnvironment.current.clipService.skipNextCapture(on: pasteboard)
                 }
             }
         }
