@@ -46,6 +46,60 @@ class SnippetSpec: QuickSpec {
             }
         }
 
+        describe("Installed templates with a retired body") {
+            func installed(_ content: String) -> CPYSnippet {
+                let folder = CPYFolder()
+                let snippet = CPYSnippet()
+                snippet.type = .script
+                snippet.content = content
+                folder.snippets.append(snippet)
+                let realm = try! Realm()
+                realm.transaction { realm.add(folder) }
+                return snippet
+            }
+            let retired = SnippetTemplateLibrary.retiredBodies.first { $0.value == "Epoch to Date" }!.key
+            let current = SnippetTemplateLibrary.templates.first { $0.name == "Epoch to Date" }!.content
+
+            it("gives an Epoch to Date snippet installed with the old body the current one") {
+                let snippet = installed(retired)
+                expect(try! SnippetTemplateLibrary.upgradeRetiredBodies(in: try! Realm())) == 1
+                expect(snippet.content) == current
+            }
+
+            it("leaves an edited copy and an unrelated snippet alone") {
+                let edited = installed(retired + "\n# mine")
+                let other = installed("echo hello")
+                expect(try! SnippetTemplateLibrary.upgradeRetiredBodies(in: try! Realm())) == 0
+                expect(edited.content) == retired + "\n# mine"
+                expect(other.content) == "echo hello"
+            }
+
+            it("leaves a snippet alone that became plain text after the first look") {
+                let snippet = installed(retired)
+                SnippetTemplateLibrary.upgradeWriteHook = {
+                    let realm = try! Realm()
+                    realm.transaction { snippet.type = .plainText }
+                }
+                defer { SnippetTemplateLibrary.upgradeWriteHook = nil }
+                expect(try! SnippetTemplateLibrary.upgradeRetiredBodies(in: try! Realm())) == 0
+                expect(snippet.content) == retired
+            }
+
+            it("refuses to run a retired body that is still installed") {
+                var result: ScriptExecutionService.Result?
+                ScriptExecutionService.execute(script: retired) { result = $0 }
+                expect(result).toEventuallyNot(beNil(), timeout: .seconds(5))
+                expect(result?.exitCode) == -1
+                expect(result?.output) == ""
+                expect(result?.error).toNot(beNil())
+            }
+
+            it("records the body the Epoch to Date template shipped with before the fix") {
+                expect(retired).to(contain("TIMESTAMP=$((TIMESTAMP / 1000))"))
+                expect(retired).toNot(equal(current))
+            }
+        }
+
         describe("Sync database") {
 
             it("Merge snippet") {
