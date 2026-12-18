@@ -106,12 +106,14 @@ final class ClipboardQueueService: ObservableObject {
 
     private func startMonitoring() {
         monitorTask?.cancel()
-        monitorTask = Task { [weak self] in
-            var lastCount = NSPasteboard.general.changeCount
+        let startCount = AppEnvironment.current.pasteService.pasteboard.changeCount
+        // On the main actor with Clipy's own writes, so a poll never lands between a write and its skip token
+        monitorTask = Task { @MainActor [weak self] in
+            var lastCount = startCount
             while !Task.isCancelled {
                 try? await Task.sleep(for: .milliseconds(200))
                 guard let self = self, self.isCollecting else { break }
-                let currentCount = NSPasteboard.general.changeCount
+                let currentCount = AppEnvironment.current.pasteService.pasteboard.changeCount
                 if currentCount != lastCount {
                     lastCount = currentCount
                     self.captureCurrentClipboard()
@@ -120,10 +122,12 @@ final class ClipboardQueueService: ObservableObject {
         }
     }
 
+    @MainActor
     private func captureCurrentClipboard() {
-        capture(from: NSPasteboard.general)
+        capture(from: AppEnvironment.current.pasteService.pasteboard)
     }
 
+    @MainActor
     func capture(from pasteboard: NSPasteboard) {
         if ClipService.isMarkedPrivate(pasteboard.types ?? []) { return }
         // The same gate as history: Clipy's own ephemeral pastes and excluded apps stay out of the queue too
