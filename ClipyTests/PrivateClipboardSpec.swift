@@ -178,7 +178,7 @@ class PrivateClipboardSpec: QuickSpec {
                 queue.clearQueue()
                 defer { queue.clearQueue() }
                 write(pasteboard)
-                queue.capture(from: pasteboard)
+                MainActor.assumeIsolated { queue.capture(from: pasteboard) }
                 return queue.queue.map { $0.content }
             }
 
@@ -219,6 +219,34 @@ class PrivateClipboardSpec: QuickSpec {
                     _ = AppEnvironment.current.clipService.shouldSkipCapture(on: pasteboard)
                 }
                 expect(contents).to(beEmpty())
+            }
+
+            it("does not queue an ephemeral paste the poll sees before its skip token") {
+                let pasteboard = NSPasteboard(name: NSPasteboard.Name("com.clipy-app.Clipy.tests.\(UUID().uuidString)"))
+                let service = PasteService(pasteboard: pasteboard)
+                let defaults = AppEnvironment.current.defaults
+                let pastesWithCommand = defaults.bool(forKey: Constants.UserDefaults.inputPasteCommand)
+                let clearSeconds = defaults.integer(forKey: Constants.UserDefaults.ephemeralAutoClearSeconds)
+                defaults.set(false, forKey: Constants.UserDefaults.inputPasteCommand)
+                defaults.set(0, forKey: Constants.UserDefaults.ephemeralAutoClearSeconds)
+                AppEnvironment.push(pasteService: service)
+                AppEnvironment.push(clipService: ClipService())
+                let queue = ClipboardQueueService.shared
+                defer {
+                    queue.stopCollecting()
+                    queue.clearQueue()
+                    AppEnvironment.popLast()
+                    AppEnvironment.popLast()
+                    pasteboard.releaseGlobally()
+                    defaults.set(pastesWithCommand, forKey: Constants.UserDefaults.inputPasteCommand)
+                    defaults.set(clearSeconds, forKey: Constants.UserDefaults.ephemeralAutoClearSeconds)
+                }
+                queue.startCollecting()
+                // Longer than a few collect polls, between the write and the skip token
+                service.ephemeralWriteHook = { Thread.sleep(forTimeInterval: 0.6) }
+                service.pasteEphemeral(with: "script output")
+                service.ephemeralWriteHook = nil
+                expect(queue.queue.map { $0.content }).toNever(contain("script output"), until: .milliseconds(800))
             }
 
             it("queues ordinary text") {
