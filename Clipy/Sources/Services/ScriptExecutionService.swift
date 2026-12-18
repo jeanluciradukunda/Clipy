@@ -37,13 +37,11 @@ struct ScriptExecutionService {
         completion: @escaping (Result) -> Void
     ) {
         // Read clipboard eagerly on the calling thread to avoid DispatchQueue.main.sync deadlocks
-        let pasteboard = AppEnvironment.current.pasteService.pasteboard
-        let clipboard = pasteboard.string(forType: .string)
-        let clipboardWasPrivate = ClipService.isMarkedPrivate(pasteboard.types ?? [])
+        let clipboard = ClipService.snapshot(of: AppEnvironment.current.pasteService.pasteboard)
 
         DispatchQueue.global(qos: .userInitiated).async {
-            var result = run(script: script, shell: shell, timeout: timeout, clipboard: clipboard, environment: environment)
-            result.clipboardWasPrivate = clipboardWasPrivate
+            var result = run(script: script, shell: shell, timeout: timeout, clipboard: clipboard.string, environment: environment)
+            result.clipboardWasPrivate = clipboard.isPrivate
             DispatchQueue.main.async {
                 completion(result)
             }

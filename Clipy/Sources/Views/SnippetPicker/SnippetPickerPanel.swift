@@ -305,9 +305,8 @@ class SnippetPickerViewModel: ObservableObject {
                         }
                     }
                 } else {
-                    let concealed = folder.isVault || SnippetVariableProcessor.readsPrivateClipboard(snippet.content)
                     let processed = SnippetVariableProcessor.process(snippet.content)
-                    AppEnvironment.current.pasteService.copyToPasteboard(with: processed, concealed: concealed)
+                    AppEnvironment.current.pasteService.copyToPasteboard(with: processed.text, concealed: folder.isVault || processed.isPrivate)
                     SnippetPickerWindowController.shared.dismissAndPaste()
                 }
                 return

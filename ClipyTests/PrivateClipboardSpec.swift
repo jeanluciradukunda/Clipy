@@ -107,6 +107,45 @@ class PrivateClipboardSpec: QuickSpec {
                 }
             }
 
+            context("when a concealed copy lands between the marker read and the text read") {
+                beforeEach {
+                    pasteboard.declareTypes([.string], owner: nil)
+                    pasteboard.setString("hello", forType: .string)
+                    var landed = false
+                    ClipService.snapshotReadHook = {
+                        guard !landed else { return }
+                        landed = true
+                        copyConcealed("hunter2")
+                    }
+                }
+                afterEach { ClipService.snapshotReadHook = nil }
+
+                it("keeps a %CLIPBOARD% snippet private") {
+                    select(snippet(in: false, content: "pw: %CLIPBOARD%"))
+                    expect(pasteboard.string(forType: .string)) == "pw: hunter2"
+                    expect(ClipService.isMarkedPrivate(pasteboard.types ?? [])) == true
+                }
+
+                for ephemeral in [true, false] {
+                    it("keeps a script's output private (ephemeral \(ephemeral))") {
+                        select(snippet(in: false, type: .script, content: "printf 'got %s' \"$CLIPBOARD\"", ephemeral: ephemeral))
+                        expect(pasteboard.string(forType: .string)).toEventually(equal("got hunter2"), timeout: .seconds(5))
+                        expect(ClipService.isMarkedPrivate(pasteboard.types ?? [])) == true
+                    }
+                }
+            }
+
+            it("treats the clipboard as private when copies keep landing mid-read") {
+                pasteboard.declareTypes([.string], owner: nil)
+                pasteboard.setString("hello", forType: .string)
+                ClipService.snapshotReadHook = {
+                    pasteboard.declareTypes([.string], owner: nil)
+                    pasteboard.setString("again", forType: .string)
+                }
+                defer { ClipService.snapshotReadHook = nil }
+                expect(ClipService.snapshot(of: pasteboard).isPrivate) == true
+            }
+
             it("leaves an ordinary snippet capturable") {
                 select(snippet(in: false, content: "plain text"))
                 expect(pasteboard.string(forType: .string)) == "plain text"

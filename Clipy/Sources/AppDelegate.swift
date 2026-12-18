@@ -149,9 +149,8 @@ class AppDelegate: NSObject, NSMenuItemValidation {
 
         switch snippet.type {
         case .plainText:
-            let concealed = snippet.isInVault || SnippetVariableProcessor.readsPrivateClipboard(snippet.content)
             let processed = SnippetVariableProcessor.process(snippet.content)
-            AppEnvironment.current.pasteService.copyToPasteboard(with: processed, concealed: concealed)
+            AppEnvironment.current.pasteService.copyToPasteboard(with: processed.text, concealed: snippet.isInVault || processed.isPrivate)
             AppEnvironment.current.pasteService.paste()
         case .script:
             let script = snippet.content
