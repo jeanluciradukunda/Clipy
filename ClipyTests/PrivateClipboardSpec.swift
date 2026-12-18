@@ -126,7 +126,7 @@ class PrivateClipboardSpec: QuickSpec {
                 expect(ClipService.isMarkedPrivate(pasteboard.types ?? [])) == true
             }
 
-            for stage in [PasteService.PlainTextRewriteStage.afterRead, .afterDeclare] {
+            for stage in [PasteService.PlainTextRewriteStage.beforeClear, .afterClear] {
                 it("leaves another app's copy alone when it lands mid-rewrite (\(stage))") {
                     pasteboard.declareTypes([.string, NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType")], owner: nil)
                     pasteboard.setString("hunter2", forType: .string)
@@ -140,6 +140,23 @@ class PrivateClipboardSpec: QuickSpec {
                     expect(pasteboard.data(forType: .png)) == Data([0x89])
                     expect(pasteboard.types).toNot(contain(.string))
                 }
+            }
+
+            it("never leaves the text on the clipboard without its marker when a copy lands at the write") {
+                pasteboard.declareTypes([.string, NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType")], owner: nil)
+                pasteboard.setString("hunter2", forType: .string)
+                let service = AppEnvironment.current.pasteService
+                service.plainTextRewriteHook = { current in
+                    guard current == .beforeWrite else { return }
+                    pasteboard.declareTypes([.png], owner: nil)
+                    pasteboard.setData(Data([0x89]), forType: .png)
+                }
+                expect(service.rewriteAsPlainText()) == false
+                expect(pasteboard.data(forType: .png)) == Data([0x89])
+                let unmarked = (pasteboard.pasteboardItems ?? []).filter {
+                    $0.types.contains(.string) && !ClipService.isMarkedPrivate($0.types)
+                }
+                expect(unmarked).to(beEmpty())
             }
 
             it("leaves ordinary text capturable") {
