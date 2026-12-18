@@ -19,6 +19,8 @@ struct ScriptExecutionService {
         let exitCode: Int32
         let timedOut: Bool
         let error: String?
+        /// The clipboard the script could read was marked private, so its output must be too.
+        var clipboardWasPrivate = false
     }
 
     /// Maximum output size in bytes (1 MB)
@@ -35,10 +37,11 @@ struct ScriptExecutionService {
         completion: @escaping (Result) -> Void
     ) {
         // Read clipboard eagerly on the calling thread to avoid DispatchQueue.main.sync deadlocks
-        let clipboard = NSPasteboard.general.string(forType: .string)
+        let clipboard = ClipService.snapshot(of: AppEnvironment.current.pasteService.pasteboard)
 
         DispatchQueue.global(qos: .userInitiated).async {
-            let result = run(script: script, shell: shell, timeout: timeout, clipboard: clipboard, environment: environment)
+            var result = run(script: script, shell: shell, timeout: timeout, clipboard: clipboard.string, environment: environment)
+            result.clipboardWasPrivate = clipboard.isPrivate
             DispatchQueue.main.async {
                 completion(result)
             }

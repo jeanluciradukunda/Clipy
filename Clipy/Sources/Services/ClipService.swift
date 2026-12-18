@@ -335,3 +335,28 @@ private extension UserDefaults {
         return object(forKey: Constants.UserDefaults.storeTypes)
     }
 }
+
+// MARK: - Clipboard snapshot
+struct ClipboardSnapshot {
+    let string: String?
+    let isPrivate: Bool
+}
+
+extension ClipService {
+    /// Tests use it to land a copy between the marker read and the text read.
+    static var snapshotReadHook: (() -> Void)?
+
+    /// The text and its private markers from one clipboard revision. If copies keep landing mid-read, the text is
+    /// treated as private.
+    static func snapshot(of pasteboard: NSPasteboard) -> ClipboardSnapshot {
+        var string: String?
+        for _ in 0..<3 {
+            let count = pasteboard.changeCount
+            let types = pasteboard.types ?? []
+            snapshotReadHook?()
+            string = pasteboard.string(forType: .string)
+            if pasteboard.changeCount == count { return ClipboardSnapshot(string: string, isPrivate: isMarkedPrivate(types)) }
+        }
+        return ClipboardSnapshot(string: string, isPrivate: true)
+    }
+}
