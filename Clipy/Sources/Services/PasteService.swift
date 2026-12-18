@@ -101,7 +101,7 @@ extension PasteService {
 
     static let concealedType = NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType")
 
-    enum PlainTextRewriteStage { case afterRead, afterDeclare }
+    enum PlainTextRewriteStage { case beforeClear, afterClear, beforeWrite }
 
     /// Strips the formatting from what is on the pasteboard. A password manager's private markers stay on the
     /// rewrite: without them the rewrite is a new, unmarked change that history would capture. Returns false, and
@@ -112,13 +112,18 @@ extension PasteService {
 
         let readCount = pasteboard.changeCount
         guard let types = pasteboard.types, let string = pasteboard.string(forType: .string) else { return false }
-        plainTextRewriteHook?(.afterRead)
+        // The string and its markers travel as one item, so a copy landing before the write cannot be given the
+        // string without them. Everything is built before the guard: nothing may run between it and the clear.
+        let item = NSPasteboardItem()
+        item.setString(string, forType: .string)
+        types.filter { ClipService.privateMarkerTypes.contains($0) }.forEach { item.setData(Data(), forType: $0) }
+        plainTextRewriteHook?(.beforeClear)
         guard pasteboard.changeCount == readCount else { return false }
-        let markers = types.filter { ClipService.privateMarkerTypes.contains($0) }
-        let declaredCount = pasteboard.declareTypes([.string] + markers, owner: nil)
-        plainTextRewriteHook?(.afterDeclare)
-        guard pasteboard.changeCount == declaredCount else { return false }
-        return pasteboard.setString(string, forType: .string) && pasteboard.changeCount == declaredCount
+        let clearedCount = pasteboard.clearContents()
+        plainTextRewriteHook?(.afterClear)
+        guard pasteboard.changeCount == clearedCount else { return false }
+        plainTextRewriteHook?(.beforeWrite)
+        return pasteboard.writeObjects([item]) && pasteboard.changeCount == clearedCount
     }
 
     func copyToPasteboard(with clip: CPYClip) {
