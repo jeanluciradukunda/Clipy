@@ -492,44 +492,49 @@ extension SnippetsEditorViewModel {
 
         do {
             guard let realm = Realm.safeInstance() else { return }
-            let lastFolder = realm.objects(CPYFolder.self)
-                .sorted(byKeyPath: #keyPath(CPYFolder.index), ascending: true).last
-            var folderIndex = (lastFolder?.index ?? -1) + 1
-
-            var options = AEXMLOptions()
-            options.parserSettings.shouldTrimWhitespace = false
-            let xmlDocument = try AEXMLDocument(xml: data, options: options)
-
-            realm.transaction {
-                xmlDocument[Constants.Xml.rootElement].children.forEach { folderElement in
-                    let folder = CPYFolder()
-                    folder.title = folderElement[Constants.Xml.titleElement].value ?? "untitled folder"
-                    folder.index = folderIndex
-                    realm.add(folder)
-
-                    var snippetIndex = 0
-                    folderElement[Constants.Xml.snippetsElement][Constants.Xml.snippetElement]
-                        .all?
-                        .forEach { snippetElement in
-                            let snippet = CPYSnippet()
-                            snippet.title = snippetElement[Constants.Xml.titleElement].value ?? "untitled snippet"
-                            snippet.content = snippetElement[Constants.Xml.contentElement].value ?? ""
-                            snippet.snippetType = Int(snippetElement["type"].value ?? "0") ?? 0
-                            snippet.scriptShell = snippetElement["shell"].value ?? CPYSnippet.defaultShell
-                            snippet.scriptTimeout = Int(snippetElement["timeout"].value ?? "\(CPYSnippet.defaultTimeout)") ?? CPYSnippet.defaultTimeout
-                            if let ephemeralValue = snippetElement["ephemeral"].value {
-                                snippet.isEphemeral = (ephemeralValue.lowercased() == "true" || ephemeralValue == "1")
-                            }
-                            snippet.index = snippetIndex
-                            folder.snippets.append(snippet)
-                            snippetIndex += 1
-                        }
-                    folderIndex += 1
-                }
-            }
+            try Self.importSnippets(from: data, into: realm)
             load()
         } catch {
             NSSound.beep()
+        }
+    }
+
+    static func importSnippets(from data: Data, into realm: Realm) throws {
+        let lastFolder = realm.objects(CPYFolder.self)
+            .sorted(byKeyPath: #keyPath(CPYFolder.index), ascending: true).last
+        var folderIndex = (lastFolder?.index ?? -1) + 1
+
+        var options = AEXMLOptions()
+        options.parserSettings.shouldTrimWhitespace = false
+        let xmlDocument = try AEXMLDocument(xml: data, options: options)
+
+        realm.transaction {
+            xmlDocument[Constants.Xml.rootElement].children.forEach { folderElement in
+                let folder = CPYFolder()
+                folder.title = folderElement[Constants.Xml.titleElement].value ?? "untitled folder"
+                folder.index = folderIndex
+                realm.add(folder)
+
+                var snippetIndex = 0
+                folderElement[Constants.Xml.snippetsElement][Constants.Xml.snippetElement]
+                    .all?
+                    .forEach { snippetElement in
+                        let snippet = CPYSnippet()
+                        snippet.title = snippetElement[Constants.Xml.titleElement].value ?? "untitled snippet"
+                        snippet.snippetType = Int(snippetElement["type"].value ?? "0") ?? 0
+                        snippet.content = SnippetTemplateLibrary.currentBody(
+                            for: snippetElement[Constants.Xml.contentElement].value ?? "", snippetType: snippet.snippetType)
+                        snippet.scriptShell = snippetElement["shell"].value ?? CPYSnippet.defaultShell
+                        snippet.scriptTimeout = Int(snippetElement["timeout"].value ?? "\(CPYSnippet.defaultTimeout)") ?? CPYSnippet.defaultTimeout
+                        if let ephemeralValue = snippetElement["ephemeral"].value {
+                            snippet.isEphemeral = (ephemeralValue.lowercased() == "true" || ephemeralValue == "1")
+                        }
+                        snippet.index = snippetIndex
+                        folder.snippets.append(snippet)
+                        snippetIndex += 1
+                    }
+                folderIndex += 1
+            }
         }
     }
 }

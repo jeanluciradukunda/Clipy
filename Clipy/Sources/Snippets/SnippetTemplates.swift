@@ -363,6 +363,12 @@ extension SnippetTemplateLibrary {
         """: "Epoch to Date"
     ]
 
+    /// The body to store for an imported snippet: a retired template body becomes the current one.
+    static func currentBody(for content: String, snippetType: Int) -> String {
+        guard snippetType == CPYSnippet.SnippetType.script.rawValue, let name = retiredBodies[content] else { return content }
+        return templates.first { $0.name == name }?.content ?? content
+    }
+
     /// Tests use it to change a snippet from elsewhere between the first look and the write.
     static var upgradeWriteHook: (() -> Void)?
 

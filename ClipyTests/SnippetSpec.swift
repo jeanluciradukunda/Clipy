@@ -94,6 +94,36 @@ class SnippetSpec: QuickSpec {
                 expect(result?.error).toNot(beNil())
             }
 
+            it("gives an imported Epoch to Date snippet the current body, so it runs without a relaunch") {
+                func escaped(_ text: String) -> String {
+                    text.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "<", with: "&lt;")
+                        .replacingOccurrences(of: ">", with: "&gt;")
+                }
+                let xml = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><folders><folder><title>Old</title><snippets>"
+                    + "<snippet><title>Epoch to Date</title><content>\(escaped(retired))</content><type>1</type></snippet>"
+                    + "<snippet><title>Mine</title><content>printf mine</content><type>1</type></snippet>"
+                    + "</snippets></folder></folders>"
+                let realm = try! Realm()
+                try! SnippetsEditorViewModel.importSnippets(from: Data(xml.utf8), into: realm)
+                let imported = realm.objects(CPYSnippet.self).filter("title == %@", "Epoch to Date").first
+                expect(imported?.content) == current
+                expect(realm.objects(CPYSnippet.self).filter("title == %@", "Mine").first?.content) == "printf mine"
+
+                let pasteboard = NSPasteboard(name: NSPasteboard.Name("com.clipy-app.Clipy.tests.\(UUID().uuidString)"))
+                AppEnvironment.push(pasteService: PasteService(pasteboard: pasteboard))
+                defer {
+                    AppEnvironment.popLast()
+                    pasteboard.releaseGlobally()
+                }
+                pasteboard.declareTypes([.string], owner: nil)
+                pasteboard.setString("0", forType: .string)
+                var result: ScriptExecutionService.Result?
+                ScriptExecutionService.execute(script: imported?.content ?? "") { result = $0 }
+                expect(result).toEventuallyNot(beNil(), timeout: .seconds(5))
+                expect(result?.exitCode) == 0
+                expect(result?.output).to(contain("1970"))
+            }
+
             it("records the body the Epoch to Date template shipped with before the fix") {
                 expect(retired).to(contain("TIMESTAMP=$((TIMESTAMP / 1000))"))
                 expect(retired).toNot(equal(current))

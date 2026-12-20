@@ -36,11 +36,11 @@ struct ScriptExecutionService {
         environment: [String: String] = [:],
         completion: @escaping (Result) -> Void
     ) {
-        // A body the upgrade at launch should have replaced: it only remains if that write failed
+        // Launch and import both replace a retired body, so one only remains if that write failed
         guard SnippetTemplateLibrary.retiredBodies[script] == nil else {
             logger.error("Refused a script from a retired template")
             let refusal = Result(output: "", exitCode: -1, timedOut: false,
-                                 error: "This script came from an old template. Reinstall it from Templates.")
+                                 error: "This script came from an old template. Quit and reopen Clipy to update it.")
             DispatchQueue.main.async { completion(refusal) }
             return
         }
