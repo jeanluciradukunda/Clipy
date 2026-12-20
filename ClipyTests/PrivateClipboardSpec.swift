@@ -167,6 +167,39 @@ class PrivateClipboardSpec: QuickSpec {
             }
         }
 
+        plainTextSpecs()
+
+        describe("Collect mode") {
+            func queued(after write: (NSPasteboard) -> Void) -> [String] {
+                let pasteboard = NSPasteboard(name: NSPasteboard.Name("com.clipy-app.Clipy.tests.\(UUID().uuidString)"))
+                defer { pasteboard.releaseGlobally() }
+                let queue = ClipboardQueueService.shared
+                queue.clearQueue()
+                defer { queue.clearQueue() }
+                write(pasteboard)
+                queue.capture(from: pasteboard)
+                return queue.queue.map { $0.content }
+            }
+
+            it("does not queue content a password manager marked concealed") {
+                let contents = queued { pasteboard in
+                    pasteboard.declareTypes([.string, NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType")], owner: nil)
+                    pasteboard.setString("hunter2", forType: .string)
+                }
+                expect(contents).to(beEmpty())
+            }
+
+            it("queues ordinary text") {
+                let contents = queued { pasteboard in
+                    pasteboard.declareTypes([.string], owner: nil)
+                    pasteboard.setString("hello", forType: .string)
+                }
+                expect(contents) == ["hello"]
+            }
+        }
+    }
+
+    private class func plainTextSpecs() {
         describe("Paste as Plain Text") {
             var pasteboard: NSPasteboard!
             var pastesWithCommand: Bool!
@@ -210,7 +243,7 @@ class PrivateClipboardSpec: QuickSpec {
                 }
             }
 
-            it("never leaves the text on the clipboard without its marker when a copy lands at the write") {
+            it("leaves none of the old text on the clipboard when a copy lands at the write") {
                 pasteboard.declareTypes([.string, NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType")], owner: nil)
                 pasteboard.setString("hunter2", forType: .string)
                 let service = AppEnvironment.current.pasteService
@@ -221,10 +254,8 @@ class PrivateClipboardSpec: QuickSpec {
                 }
                 expect(service.rewriteAsPlainText()) == false
                 expect(pasteboard.data(forType: .png)) == Data([0x89])
-                let unmarked = (pasteboard.pasteboardItems ?? []).filter {
-                    $0.types.contains(.string) && !ClipService.isMarkedPrivate($0.types)
-                }
-                expect(unmarked).to(beEmpty())
+                expect((pasteboard.pasteboardItems ?? []).compactMap { $0.string(forType: .string) }).toNot(contain("hunter2"))
+                expect(pasteboard.string(forType: .string) ?? "") != "hunter2"
             }
 
             it("leaves ordinary text capturable") {
@@ -235,35 +266,6 @@ class PrivateClipboardSpec: QuickSpec {
                 expect(pasteboard.string(forType: .string)) == "hello"
                 expect(pasteboard.types).toNot(contain(.rtf))
                 expect(ClipService.isMarkedPrivate(pasteboard.types ?? [])) == false
-            }
-        }
-
-        describe("Collect mode") {
-            func queued(after write: (NSPasteboard) -> Void) -> [String] {
-                let pasteboard = NSPasteboard(name: NSPasteboard.Name("com.clipy-app.Clipy.tests.\(UUID().uuidString)"))
-                defer { pasteboard.releaseGlobally() }
-                let queue = ClipboardQueueService.shared
-                queue.clearQueue()
-                defer { queue.clearQueue() }
-                write(pasteboard)
-                queue.capture(from: pasteboard)
-                return queue.queue.map { $0.content }
-            }
-
-            it("does not queue content a password manager marked concealed") {
-                let contents = queued { pasteboard in
-                    pasteboard.declareTypes([.string, NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType")], owner: nil)
-                    pasteboard.setString("hunter2", forType: .string)
-                }
-                expect(contents).to(beEmpty())
-            }
-
-            it("queues ordinary text") {
-                let contents = queued { pasteboard in
-                    pasteboard.declareTypes([.string], owner: nil)
-                    pasteboard.setString("hello", forType: .string)
-                }
-                expect(contents) == ["hello"]
             }
         }
     }

@@ -20,6 +20,7 @@ final class PasteService {
     let pasteboard: NSPasteboard
     /// Tests use it to change the pasteboard from another owner mid-rewrite.
     var plainTextRewriteHook: ((PlainTextRewriteStage) -> Void)?
+    private var plainTextProvider: OwnedStringProvider?
     fileprivate var isPastePlainText: Bool {
         guard AppEnvironment.current.defaults.bool(forKey: Constants.Beta.pastePlainText) else { return false }
 
@@ -112,18 +113,20 @@ extension PasteService {
 
         let readCount = pasteboard.changeCount
         guard let types = pasteboard.types, let string = pasteboard.string(forType: .string) else { return false }
-        // The string and its markers travel as one item, so a copy landing before the write cannot be given the
-        // string without them. Everything is built before the guard: nothing may run between it and the clear.
+        // The text is never written, only promised: it is handed over while the clear below is still the
+        // pasteboard's latest change, so if another app's copy lands at any point, our item can no longer yield it.
+        let provider = OwnedStringProvider(string: string, pasteboard: pasteboard)
         let item = NSPasteboardItem()
-        item.setString(string, forType: .string)
+        item.setDataProvider(provider, forTypes: [.string])
         types.filter { ClipService.privateMarkerTypes.contains($0) }.forEach { item.setData(Data(), forType: $0) }
         plainTextRewriteHook?(.beforeClear)
         guard pasteboard.changeCount == readCount else { return false }
-        let clearedCount = pasteboard.clearContents()
+        provider.ownedChangeCount = pasteboard.clearContents()
+        plainTextProvider = provider
         plainTextRewriteHook?(.afterClear)
-        guard pasteboard.changeCount == clearedCount else { return false }
+        guard pasteboard.changeCount == provider.ownedChangeCount else { return false }
         plainTextRewriteHook?(.beforeWrite)
-        return pasteboard.writeObjects([item]) && pasteboard.changeCount == clearedCount
+        return pasteboard.writeObjects([item]) && pasteboard.changeCount == provider.ownedChangeCount
     }
 
     func copyToPasteboard(with clip: CPYClip) {
@@ -214,5 +217,22 @@ extension PasteService {
             keyVDown?.post(tap: .cgAnnotatedSessionEventTap)
             keyVUp?.post(tap: .cgAnnotatedSessionEventTap)
         }
+    }
+}
+
+/// Hands its text to the pasteboard only while the pasteboard is still at the change Clipy made.
+private final class OwnedStringProvider: NSObject, NSPasteboardItemDataProvider {
+    let string: String
+    let pasteboard: NSPasteboard
+    var ownedChangeCount = -1
+
+    init(string: String, pasteboard: NSPasteboard) {
+        self.string = string
+        self.pasteboard = pasteboard
+    }
+
+    func pasteboard(_ pasteboard: NSPasteboard?, item: NSPasteboardItem, provideDataForType type: NSPasteboard.PasteboardType) {
+        guard type == .string, self.pasteboard.changeCount == ownedChangeCount else { return }
+        item.setString(string, forType: .string)
     }
 }
