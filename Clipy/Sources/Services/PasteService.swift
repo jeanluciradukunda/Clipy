@@ -91,15 +91,24 @@ extension PasteService {
 
     /// `concealed` adds the nspasteboard.org Concealed marker, so Clipy's own history and other clipboard managers
     /// that honour it skip the write (used for vault snippets).
-    func copyToPasteboard(with string: String, concealed: Bool = false) {
+    /// `ephemeralID` adds the Transient marker and the ID, so history and collect skip this very write, and the
+    /// auto-clear can tell it is still the one on the pasteboard.
+    func copyToPasteboard(with string: String, concealed: Bool = false, ephemeralID: Data? = nil) {
         lock.lock(); defer { lock.unlock() }
 
-        let types: [NSPasteboard.PasteboardType] = concealed ? [.clipyString, Self.concealedType] : [.clipyString]
+        var types: [NSPasteboard.PasteboardType] = concealed ? [.clipyString, Self.concealedType] : [.clipyString]
+        if ephemeralID != nil { types += [Self.transientType, Self.ephemeralIDType] }
         pasteboard.declareTypes(types, owner: nil)
         pasteboard.setString(string, forType: .clipyString)
+        if let ephemeralID {
+            pasteboard.setData(Data(), forType: Self.transientType)
+            pasteboard.setData(ephemeralID, forType: Self.ephemeralIDType)
+        }
     }
 
     static let concealedType = NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType")
+    static let transientType = NSPasteboard.PasteboardType("org.nspasteboard.TransientType")
+    static let ephemeralIDType = NSPasteboard.PasteboardType("com.clipy-app.Clipy.ephemeral-id")
 
     func copyToPasteboard(with clip: CPYClip) {
         lock.lock(); defer { lock.unlock() }
@@ -145,19 +154,18 @@ extension PasteService {
     /// but ClipService will NOT store it in history. Optionally auto-clears the
     /// pasteboard after a delay.
     func pasteEphemeral(with string: String, concealed: Bool = false) {
-        copyToPasteboard(with: string, concealed: concealed)
+        let ephemeralID = Data(UUID().uuidString.utf8)
+        copyToPasteboard(with: string, concealed: concealed, ephemeralID: ephemeralID)
         ephemeralWriteHook?()
-        // After the write: writing bumps the change count the skip token must match
-        AppEnvironment.current.clipService.skipNextCapture(on: pasteboard)
-        let ephemeralChangeCount = pasteboard.changeCount
         paste()
 
         // Auto-clear pasteboard after configured delay
         let clearDelay = AppEnvironment.current.defaults.integer(forKey: Constants.UserDefaults.ephemeralAutoClearSeconds)
         if clearDelay > 0 {
             DispatchQueue.main.asyncAfter(deadline: .now() + .seconds(clearDelay)) { [pasteboard] in
-                // Only clear if the pasteboard has not changed since we wrote the ephemeral content
-                if pasteboard.changeCount == ephemeralChangeCount {
+                // Only clear if the pasteboard still holds this very write
+                let count = pasteboard.changeCount
+                if pasteboard.data(forType: Self.ephemeralIDType) == ephemeralID, pasteboard.changeCount == count {
                     pasteboard.clearContents()
                     AppEnvironment.current.clipService.skipNextCapture(on: pasteboard)
                 }

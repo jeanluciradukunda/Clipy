@@ -350,6 +350,7 @@ private extension UserDefaults {
 // MARK: - Clipboard snapshot
 struct ClipboardSnapshot {
     let string: String?
+    let types: [NSPasteboard.PasteboardType]
     let isPrivate: Bool
     let changeCount: Int
 }
@@ -368,9 +369,9 @@ extension ClipService {
             snapshotReadHook?()
             string = pasteboard.string(forType: .string)
             if pasteboard.changeCount == count {
-                return ClipboardSnapshot(string: string, isPrivate: isMarkedPrivate(types), changeCount: count)
+                return ClipboardSnapshot(string: string, types: types, isPrivate: isMarkedPrivate(types), changeCount: count)
             }
         }
-        return ClipboardSnapshot(string: string, isPrivate: true, changeCount: pasteboard.changeCount)
+        return ClipboardSnapshot(string: string, types: [], isPrivate: true, changeCount: pasteboard.changeCount)
     }
 }

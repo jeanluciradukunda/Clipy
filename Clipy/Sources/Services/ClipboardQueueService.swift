@@ -68,6 +68,8 @@ final class ClipboardQueueService: ObservableObject {
 
     @Published var isCollecting = false
     @Published var queue = [QueuedClip]()
+    /// Tests use it to change the pasteboard after capture has taken its snapshot.
+    static var captureHook: (() -> Void)?
     @Published var separator: MergeSeparator = .newline
 
     /// Sequential paste index — tracks which item to paste next
@@ -129,12 +131,14 @@ final class ClipboardQueueService: ObservableObject {
 
     @MainActor
     func capture(from pasteboard: NSPasteboard) {
+        // Every decision below reads this one snapshot, never the live pasteboard again
         let clipboard = ClipService.snapshot(of: pasteboard)
+        Self.captureHook?()
         if clipboard.isPrivate { return }
         // The same gate as history: Clipy's own ephemeral pastes and excluded apps stay out of the queue too
         if AppEnvironment.current.clipService.isSkippedChange(clipboard.changeCount) { return }
         let excludeApps = AppEnvironment.current.excludeAppService
-        if excludeApps.frontProcessIsExcludedApplication() || excludeApps.copiedProcessIsExcludedApplications(pasteboard: pasteboard) {
+        if excludeApps.frontProcessIsExcludedApplication() || excludeApps.copiedProcessIsExcludedApplications(types: clipboard.types) {
             return
         }
         guard let string = clipboard.string, !string.isEmpty else { return }
