@@ -150,7 +150,7 @@ class AppDelegate: NSObject, NSMenuItemValidation {
         switch snippet.type {
         case .plainText:
             let processed = SnippetVariableProcessor.process(snippet.content)
-            AppEnvironment.current.pasteService.copyToPasteboard(with: processed, concealed: snippet.isInVault)
+            AppEnvironment.current.pasteService.copyToPasteboard(with: processed.text, concealed: snippet.isInVault || processed.isPrivate)
             AppEnvironment.current.pasteService.paste()
         case .script:
             let script = snippet.content
@@ -171,9 +171,9 @@ class AppDelegate: NSObject, NSMenuItemValidation {
                     let detail = result.error ?? "No error output"
                     Self.showScriptError("Script failed (exit \(result.exitCode)): \(detail)")
                 } else if ephemeral {
-                    AppEnvironment.current.pasteService.pasteEphemeral(with: result.output, concealed: concealed)
+                    AppEnvironment.current.pasteService.pasteEphemeral(with: result.output, concealed: concealed || result.clipboardWasPrivate)
                 } else {
-                    AppEnvironment.current.pasteService.copyToPasteboard(with: result.output, concealed: concealed)
+                    AppEnvironment.current.pasteService.copyToPasteboard(with: result.output, concealed: concealed || result.clipboardWasPrivate)
                     AppEnvironment.current.pasteService.paste()
                 }
             }

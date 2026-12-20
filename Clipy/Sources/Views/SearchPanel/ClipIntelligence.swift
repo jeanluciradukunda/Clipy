@@ -204,8 +204,11 @@ struct ContentDetector {
 // MARK: - Snippet Variable Processor
 
 struct SnippetVariableProcessor {
-    static func process(_ content: String) -> String {
+    /// `isPrivate`: the snippet pastes a clipboard a password manager marked private, so the result must be too.
+    static func process(_ content: String,
+                        pasteboard: NSPasteboard = AppEnvironment.current.pasteService.pasteboard) -> (text: String, isPrivate: Bool) {
         var result = content
+        var isPrivate = false
         let now = Date()
 
         // Date/Time variables
@@ -234,8 +237,9 @@ struct SnippetVariableProcessor {
 
         // Clipboard content (current clipboard before snippet paste)
         if result.contains("%CLIPBOARD%") {
-            let clipboard = NSPasteboard.general.string(forType: .string) ?? ""
-            result = result.replacingOccurrences(of: "%CLIPBOARD%", with: clipboard)
+            let clipboard = ClipService.snapshot(of: pasteboard)
+            isPrivate = clipboard.isPrivate
+            result = result.replacingOccurrences(of: "%CLIPBOARD%", with: clipboard.string ?? "")
         }
 
         // UUID
@@ -246,7 +250,7 @@ struct SnippetVariableProcessor {
             result = result.replacingOccurrences(of: "%RANDOM%", with: "\(Int.random(in: 1000...9999))")
         }
 
-        return result
+        return (result, isPrivate)
     }
 
     static let availableVariables: [(name: String, desc: String)] = [
