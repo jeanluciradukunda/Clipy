@@ -168,6 +168,7 @@ class PrivateClipboardSpec: QuickSpec {
         }
 
         collectModeSpecs()
+        autoClearSpecs()
     }
 
     private class func collectModeSpecs() {
@@ -175,9 +176,6 @@ class PrivateClipboardSpec: QuickSpec {
             func queued(after write: (NSPasteboard) -> Void) -> [String] {
                 let pasteboard = NSPasteboard(name: NSPasteboard.Name("com.clipy-app.Clipy.tests.\(UUID().uuidString)"))
                 defer { pasteboard.releaseGlobally() }
-                // Skip tokens are change counts, and every test pasteboard starts its count afresh
-                AppEnvironment.push(clipService: ClipService())
-                defer { AppEnvironment.popLast() }
                 let queue = ClipboardQueueService.shared
                 queue.clearQueue()
                 defer { queue.clearQueue() }
@@ -202,25 +200,6 @@ class PrivateClipboardSpec: QuickSpec {
                 let contents = queued { pasteboard in
                     pasteboard.declareTypes([.string, NSPasteboard.PasteboardType("com.agilebits.onepassword")], owner: nil)
                     pasteboard.setString("hunter2", forType: .string)
-                }
-                expect(contents).to(beEmpty())
-            }
-
-            it("does not queue Clipy's own ephemeral paste") {
-                let contents = queued { pasteboard in
-                    pasteboard.declareTypes([.string], owner: nil)
-                    pasteboard.setString("script output", forType: .string)
-                    AppEnvironment.current.clipService.skipNextCapture(on: pasteboard)
-                }
-                expect(contents).to(beEmpty())
-            }
-
-            it("does not queue Clipy's own ephemeral paste after history used its skip token") {
-                let contents = queued { pasteboard in
-                    pasteboard.declareTypes([.string], owner: nil)
-                    pasteboard.setString("script output", forType: .string)
-                    AppEnvironment.current.clipService.skipNextCapture(on: pasteboard)
-                    _ = AppEnvironment.current.clipService.shouldSkipCapture(on: pasteboard)
                 }
                 expect(contents).to(beEmpty())
             }
@@ -263,38 +242,7 @@ class PrivateClipboardSpec: QuickSpec {
                 expect(contents).toNot(contain("hunter2"))
             }
 
-            it("queues another app's copy that lands just after an ephemeral write, and the auto-clear leaves it") {
-                let pasteboard = NSPasteboard(name: NSPasteboard.Name("com.clipy-app.Clipy.tests.\(UUID().uuidString)"))
-                let service = PasteService(pasteboard: pasteboard)
-                let defaults = AppEnvironment.current.defaults
-                let pastesWithCommand = defaults.bool(forKey: Constants.UserDefaults.inputPasteCommand)
-                let clearSeconds = defaults.integer(forKey: Constants.UserDefaults.ephemeralAutoClearSeconds)
-                defaults.set(false, forKey: Constants.UserDefaults.inputPasteCommand)
-                defaults.set(1, forKey: Constants.UserDefaults.ephemeralAutoClearSeconds)
-                AppEnvironment.push(pasteService: service)
-                AppEnvironment.push(clipService: ClipService())
-                let queue = ClipboardQueueService.shared
-                queue.clearQueue()
-                defer {
-                    queue.clearQueue()
-                    AppEnvironment.popLast()
-                    AppEnvironment.popLast()
-                    pasteboard.releaseGlobally()
-                    defaults.set(pastesWithCommand, forKey: Constants.UserDefaults.inputPasteCommand)
-                    defaults.set(clearSeconds, forKey: Constants.UserDefaults.ephemeralAutoClearSeconds)
-                }
-                service.ephemeralWriteHook = {
-                    pasteboard.declareTypes([.string], owner: nil)
-                    pasteboard.setString("user copy", forType: .string)
-                }
-                service.pasteEphemeral(with: "script output")
-                service.ephemeralWriteHook = nil
-                MainActor.assumeIsolated { queue.capture(from: pasteboard) }
-                expect(queue.queue.map { $0.content }) == ["user copy"]
-                expect(pasteboard.string(forType: .string)).toNever(beNil(), until: .milliseconds(1500))
-            }
-
-            it("does not queue an ephemeral paste the poll sees before its skip token") {
+            it("does not queue an ephemeral paste the poll sees before the paste") {
                 let pasteboard = NSPasteboard(name: NSPasteboard.Name("com.clipy-app.Clipy.tests.\(UUID().uuidString)"))
                 let service = PasteService(pasteboard: pasteboard)
                 let defaults = AppEnvironment.current.defaults
@@ -315,7 +263,7 @@ class PrivateClipboardSpec: QuickSpec {
                     defaults.set(clearSeconds, forKey: Constants.UserDefaults.ephemeralAutoClearSeconds)
                 }
                 queue.startCollecting()
-                // Longer than a few collect polls, between the write and the skip token
+                // Longer than a few collect polls, between the write and the paste
                 service.ephemeralWriteHook = { Thread.sleep(forTimeInterval: 0.6) }
                 service.pasteEphemeral(with: "script output")
                 service.ephemeralWriteHook = nil
@@ -328,6 +276,77 @@ class PrivateClipboardSpec: QuickSpec {
                     pasteboard.setString("hello", forType: .string)
                 }
                 expect(contents) == ["hello"]
+            }
+        }
+    }
+
+    private class func autoClearSpecs() {
+        describe("Ephemeral auto-clear") {
+            func withEphemeralPaste(_ body: (NSPasteboard, PasteService, ClipboardQueueService) -> Void) {
+                let pasteboard = NSPasteboard(name: NSPasteboard.Name("com.clipy-app.Clipy.tests.\(UUID().uuidString)"))
+                let service = PasteService(pasteboard: pasteboard)
+                let defaults = AppEnvironment.current.defaults
+                let pastesWithCommand = defaults.bool(forKey: Constants.UserDefaults.inputPasteCommand)
+                let clearSeconds = defaults.integer(forKey: Constants.UserDefaults.ephemeralAutoClearSeconds)
+                defaults.set(false, forKey: Constants.UserDefaults.inputPasteCommand)
+                defaults.set(1, forKey: Constants.UserDefaults.ephemeralAutoClearSeconds)
+                AppEnvironment.push(pasteService: service)
+                let queue = ClipboardQueueService.shared
+                queue.clearQueue()
+                defer {
+                    queue.clearQueue()
+                    AppEnvironment.popLast()
+                    pasteboard.releaseGlobally()
+                    defaults.set(pastesWithCommand, forKey: Constants.UserDefaults.inputPasteCommand)
+                    defaults.set(clearSeconds, forKey: Constants.UserDefaults.ephemeralAutoClearSeconds)
+                }
+                body(pasteboard, service, queue)
+            }
+
+            it("queues another app's copy that lands just after an ephemeral write, and leaves it") {
+                withEphemeralPaste { pasteboard, service, queue in
+                    service.ephemeralWriteHook = {
+                        pasteboard.declareTypes([.string], owner: nil)
+                        pasteboard.setString("user copy", forType: .string)
+                    }
+                    service.pasteEphemeral(with: "script output")
+                    service.ephemeralWriteHook = nil
+                    MainActor.assumeIsolated { queue.capture(from: pasteboard) }
+                    expect(queue.queue.map { $0.content }) == ["user copy"]
+                    expect(pasteboard.string(forType: .string)).toNever(beNil(), until: .milliseconds(1500))
+                }
+            }
+
+            it("leaves a later copy that restores the ephemeral write's own types") {
+                withEphemeralPaste { pasteboard, service, _ in
+                    service.ephemeralWriteHook = {
+                        let copies = (pasteboard.pasteboardItems ?? []).map { item -> NSPasteboardItem in
+                            let copy = NSPasteboardItem()
+                            for type in item.types { if let data = item.data(forType: type) { copy.setData(data, forType: type) } }
+                            return copy
+                        }
+                        pasteboard.clearContents()
+                        pasteboard.writeObjects(copies)
+                    }
+                    service.pasteEphemeral(with: "script output")
+                    service.ephemeralWriteHook = nil
+                    expect(pasteboard.string(forType: .string)).toNever(beNil(), until: .milliseconds(1500))
+                }
+            }
+
+            it("queues a copy that lands just after the auto-clear") {
+                withEphemeralPaste { pasteboard, service, queue in
+                    var cleared = false
+                    service.autoClearHook = {
+                        pasteboard.declareTypes([.string], owner: nil)
+                        pasteboard.setString("later copy", forType: .string)
+                        cleared = true
+                    }
+                    service.pasteEphemeral(with: "script output")
+                    expect(cleared).toEventually(beTrue(), timeout: .seconds(3))
+                    MainActor.assumeIsolated { queue.capture(from: pasteboard) }
+                    expect(queue.queue.map { $0.content }) == ["later copy"]
+                }
             }
         }
     }

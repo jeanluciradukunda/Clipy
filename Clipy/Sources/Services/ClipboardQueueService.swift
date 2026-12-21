@@ -135,8 +135,7 @@ final class ClipboardQueueService: ObservableObject {
         let clipboard = ClipService.snapshot(of: pasteboard)
         Self.captureHook?()
         if clipboard.isPrivate { return }
-        // The same gate as history: Clipy's own ephemeral pastes and excluded apps stay out of the queue too
-        if AppEnvironment.current.clipService.isSkippedChange(clipboard.changeCount) { return }
+        // The same gate as history: excluded apps stay out of the queue too
         let excludeApps = AppEnvironment.current.excludeAppService
         if excludeApps.frontProcessIsExcludedApplication() || excludeApps.copiedProcessIsExcludedApplications(types: clipboard.types) {
             return
