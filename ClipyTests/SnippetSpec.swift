@@ -91,7 +91,8 @@ class SnippetSpec: QuickSpec {
                 expect(result).toEventuallyNot(beNil(), timeout: .seconds(5))
                 expect(result?.exitCode) == -1
                 expect(result?.output) == ""
-                expect(result?.error).toNot(beNil())
+                expect(result?.error).to(contain("Epoch to Date"))
+                expect(result?.error).to(contain("replace this script with the current"))
             }
 
             it("gives an imported Epoch to Date snippet the current body, so it runs without a relaunch") {
@@ -118,10 +119,10 @@ class SnippetSpec: QuickSpec {
                 pasteboard.declareTypes([.string], owner: nil)
                 pasteboard.setString("0", forType: .string)
                 var result: ScriptExecutionService.Result?
-                ScriptExecutionService.execute(script: imported?.content ?? "") { result = $0 }
+                ScriptExecutionService.execute(script: imported?.content ?? "", environment: ["TZ": "UTC"]) { result = $0 }
                 expect(result).toEventuallyNot(beNil(), timeout: .seconds(5))
                 expect(result?.exitCode) == 0
-                expect(result?.output).to(contain("1970"))
+                expect(result?.output.trimmingCharacters(in: .whitespacesAndNewlines)) == "1970-01-01 00:00:00 UTC"
             }
 
             it("records the body the Epoch to Date template shipped with before the fix") {
