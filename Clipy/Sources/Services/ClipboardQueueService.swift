@@ -109,7 +109,7 @@ final class ClipboardQueueService: ObservableObject {
     private func startMonitoring() {
         monitorTask?.cancel()
         let startCount = AppEnvironment.current.pasteService.pasteboard.changeCount
-        // On the main actor with Clipy's own writes, so a poll never lands between a write and its skip token
+        // On the main actor, where the queue and the excluded-apps list change
         monitorTask = Task { @MainActor [weak self] in
             var lastCount = startCount
             while !Task.isCancelled {
