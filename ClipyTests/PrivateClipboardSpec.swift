@@ -238,6 +238,7 @@ class PrivateClipboardSpec: QuickSpec {
                         pasteboard.setData(Data([0x89]), forType: .png)
                     }
                     expect(service.rewriteAsPlainText()) == false
+                    expect(service.holdsPlainTextPayload) == false
                     expect(pasteboard.data(forType: .png)) == Data([0x89])
                     expect(pasteboard.types).toNot(contain(.string))
                 }
@@ -253,9 +254,21 @@ class PrivateClipboardSpec: QuickSpec {
                     pasteboard.setData(Data([0x89]), forType: .png)
                 }
                 expect(service.rewriteAsPlainText()) == false
+                expect(service.holdsPlainTextPayload) == false
                 expect(pasteboard.data(forType: .png)) == Data([0x89])
                 expect((pasteboard.pasteboardItems ?? []).compactMap { $0.string(forType: .string) }).toNot(contain("hunter2"))
                 expect(pasteboard.string(forType: .string) ?? "") != "hunter2"
+            }
+
+            it("drops the text it promised once another app copies, even if nobody pasted it") {
+                pasteboard.declareTypes([.string, NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType")], owner: nil)
+                pasteboard.setString("hunter2", forType: .string)
+                let service = AppEnvironment.current.pasteService
+                expect(service.rewriteAsPlainText()) == true
+                expect(service.holdsPlainTextPayload) == true
+                pasteboard.declareTypes([.png], owner: nil)
+                pasteboard.setData(Data([0x89]), forType: .png)
+                expect(service.holdsPlainTextPayload).toEventually(beFalse(), timeout: .seconds(2))
             }
 
             it("leaves ordinary text capturable") {
