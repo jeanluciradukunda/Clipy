@@ -260,6 +260,25 @@ class PrivateClipboardSpec: QuickSpec {
                 expect(pasteboard.string(forType: .string) ?? "") != "hunter2"
             }
 
+            it("rewrites again when nobody read the last rewrite") {
+                pasteboard.declareTypes([.string, NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType")], owner: nil)
+                pasteboard.setString("hunter2", forType: .string)
+                let service = AppEnvironment.current.pasteService
+                expect(service.rewriteAsPlainText()) == true
+                expect(service.rewriteAsPlainText()) == true
+                expect(pasteboard.string(forType: .string)) == "hunter2"
+                expect(ClipService.isMarkedPrivate(pasteboard.types ?? [])) == true
+            }
+
+            it("hands the promised text to every later read, not only the first") {
+                pasteboard.declareTypes([.string, NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType")], owner: nil)
+                pasteboard.setString("hunter2", forType: .string)
+                expect(AppEnvironment.current.pasteService.rewriteAsPlainText()) == true
+                expect(pasteboard.string(forType: .string)) == "hunter2"
+                expect(pasteboard.string(forType: .string)) == "hunter2"
+                expect(NSPasteboard(name: pasteboard.name).string(forType: .string)) == "hunter2"
+            }
+
             it("drops the text it promised once another app copies, even if nobody pasted it") {
                 pasteboard.declareTypes([.string, NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType")], owner: nil)
                 pasteboard.setString("hunter2", forType: .string)

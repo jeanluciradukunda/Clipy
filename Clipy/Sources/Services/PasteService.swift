@@ -111,10 +111,13 @@ extension PasteService {
     func rewriteAsPlainText() -> Bool {
         lock.lock(); defer { lock.unlock() }
 
+        let readCount = pasteboard.changeCount
+        let types = pasteboard.types
+        // The read comes first: on Clipy's own last rewrite it is what makes the old provider hand its text over
+        let string = pasteboard.string(forType: .string)
         plainTextProvider?.release()
         plainTextProvider = nil
-        let readCount = pasteboard.changeCount
-        guard let types = pasteboard.types, let string = pasteboard.string(forType: .string) else { return false }
+        guard let types, let string else { return false }
         // The text is never written, only promised: it is handed over while the clear below is still the
         // pasteboard's latest change, so if another app's copy lands at any point, our item can no longer yield it.
         let provider = OwnedStringProvider(string: string, pasteboard: pasteboard)
