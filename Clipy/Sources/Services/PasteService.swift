@@ -18,6 +18,9 @@ final class PasteService {
     // MARK: - Properties
     fileprivate let lock = NSRecursiveLock(name: "com.clipy-app.Clipy.Pastable")
     let pasteboard: NSPasteboard
+    /// Tests use it to change the pasteboard from another owner mid-rewrite.
+    var plainTextRewriteHook: ((PlainTextRewriteStage) -> Void)?
+    private var plainTextProvider: OwnedStringProvider?
     fileprivate var isPastePlainText: Bool {
         guard AppEnvironment.current.defaults.bool(forKey: Constants.Beta.pastePlainText) else { return false }
 
@@ -98,6 +101,42 @@ extension PasteService {
     }
 
     static let concealedType = NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType")
+
+    enum PlainTextRewriteStage { case beforeClear, afterClear, beforeWrite }
+
+    /// Strips the formatting from what is on the pasteboard. A password manager's private markers stay on the
+    /// rewrite: without them the rewrite is a new, unmarked change that history would capture. Returns false, and
+    /// the caller must not paste, when another app changed the pasteboard during the rewrite.
+    @discardableResult
+    func rewriteAsPlainText() -> Bool {
+        lock.lock(); defer { lock.unlock() }
+
+        let readCount = pasteboard.changeCount
+        let types = pasteboard.types
+        // The read comes first: on Clipy's own last rewrite it is what makes the old provider hand its text over
+        let string = pasteboard.string(forType: .string)
+        plainTextProvider?.release()
+        plainTextProvider = nil
+        guard let types, let string else { return false }
+        // The text is never written, only promised: it is handed over while the clear below is still the
+        // pasteboard's latest change, so if another app's copy lands at any point, our item can no longer yield it.
+        let provider = OwnedStringProvider(string: string, pasteboard: pasteboard)
+        plainTextProvider = provider
+        let item = NSPasteboardItem()
+        item.setDataProvider(provider, forTypes: [.string])
+        types.filter { ClipService.privateMarkerTypes.contains($0) }.forEach { item.setData(Data(), forType: $0) }
+        plainTextRewriteHook?(.beforeClear)
+        guard pasteboard.changeCount == readCount else { return provider.release() }
+        provider.ownedChangeCount = pasteboard.clearContents()
+        plainTextRewriteHook?(.afterClear)
+        guard pasteboard.changeCount == provider.ownedChangeCount else { return provider.release() }
+        plainTextRewriteHook?(.beforeWrite)
+        guard pasteboard.writeObjects([item]), pasteboard.changeCount == provider.ownedChangeCount else { return provider.release() }
+        return true
+    }
+
+    /// Whether the last rewrite still holds its text in memory, for tests.
+    var holdsPlainTextPayload: Bool { plainTextProvider?.holdsPayload ?? false }
 
     func copyToPasteboard(with clip: CPYClip) {
         lock.lock(); defer { lock.unlock() }
@@ -187,5 +226,45 @@ extension PasteService {
             keyVDown?.post(tap: .cgAnnotatedSessionEventTap)
             keyVUp?.post(tap: .cgAnnotatedSessionEventTap)
         }
+    }
+}
+
+/// Hands its text to the pasteboard only while the pasteboard is still at the change Clipy made.
+/// The text is dropped once handed over, once ownership is lost, and when the pasteboard is done with the provider.
+private final class OwnedStringProvider: NSObject, NSPasteboardItemDataProvider {
+    private let lock = NSLock()
+    private var string: String?
+    let pasteboard: NSPasteboard
+    var ownedChangeCount = -1
+
+    init(string: String, pasteboard: NSPasteboard) {
+        self.string = string
+        self.pasteboard = pasteboard
+    }
+
+    var holdsPayload: Bool {
+        lock.lock(); defer { lock.unlock() }
+        return string != nil
+    }
+
+    /// Returns false, so a failed rewrite can release and report in one step.
+    @discardableResult
+    func release() -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        string = nil
+        return false
+    }
+
+    func pasteboard(_ pasteboard: NSPasteboard?, item: NSPasteboardItem, provideDataForType type: NSPasteboard.PasteboardType) {
+        lock.lock()
+        let payload = string
+        string = nil
+        lock.unlock()
+        guard type == .string, let payload, self.pasteboard.changeCount == ownedChangeCount else { return }
+        item.setString(payload, forType: .string)
+    }
+
+    func pasteboardFinishedWithDataProvider(_ pasteboard: NSPasteboard) {
+        release()
     }
 }
