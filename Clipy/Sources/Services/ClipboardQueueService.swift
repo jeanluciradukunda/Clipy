@@ -68,6 +68,8 @@ final class ClipboardQueueService: ObservableObject {
 
     @Published var isCollecting = false
     @Published var queue = [QueuedClip]()
+    /// Tests use it to change the pasteboard after capture has taken its snapshot.
+    static var captureHook: (() -> Void)?
     @Published var separator: MergeSeparator = .newline
 
     /// Sequential paste index — tracks which item to paste next
@@ -106,12 +108,14 @@ final class ClipboardQueueService: ObservableObject {
 
     private func startMonitoring() {
         monitorTask?.cancel()
-        monitorTask = Task { [weak self] in
-            var lastCount = NSPasteboard.general.changeCount
+        let startCount = AppEnvironment.current.pasteService.pasteboard.changeCount
+        // On the main actor, where the queue and the excluded-apps list change
+        monitorTask = Task { @MainActor [weak self] in
+            var lastCount = startCount
             while !Task.isCancelled {
                 try? await Task.sleep(for: .milliseconds(200))
                 guard let self = self, self.isCollecting else { break }
-                let currentCount = NSPasteboard.general.changeCount
+                let currentCount = AppEnvironment.current.pasteService.pasteboard.changeCount
                 if currentCount != lastCount {
                     lastCount = currentCount
                     self.captureCurrentClipboard()
@@ -120,13 +124,23 @@ final class ClipboardQueueService: ObservableObject {
         }
     }
 
+    @MainActor
     private func captureCurrentClipboard() {
-        capture(from: NSPasteboard.general)
+        capture(from: AppEnvironment.current.pasteService.pasteboard)
     }
 
+    @MainActor
     func capture(from pasteboard: NSPasteboard) {
-        if ClipService.isMarkedPrivate(pasteboard.types ?? []) { return }
-        guard let string = pasteboard.string(forType: .string), !string.isEmpty else { return }
+        // Every decision below reads this one snapshot, never the live pasteboard again
+        let clipboard = ClipService.snapshot(of: pasteboard)
+        Self.captureHook?()
+        if clipboard.isPrivate { return }
+        // The same gate as history: excluded apps stay out of the queue too
+        let excludeApps = AppEnvironment.current.excludeAppService
+        if excludeApps.frontProcessIsExcludedApplication() || excludeApps.copiedProcessIsExcludedApplications(types: clipboard.types) {
+            return
+        }
+        guard let string = clipboard.string, !string.isEmpty else { return }
 
         // Don't add duplicates of the last item
         if let last = queue.last, last.content == string { return }

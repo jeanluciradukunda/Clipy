@@ -27,31 +27,6 @@ final class ClipService {
     private var monitorTask: Task<Void, Never>?
     private var cancellables = Set<AnyCancellable>()
 
-    /// When > 0, the next N clipboard changes are skipped (not saved to history).
-    /// Specific pasteboard change counts that should be skipped (not saved to history).
-    /// Used by ephemeral paste to prevent secrets from being stored.
-    private var skippedChangeCounts = Set<Int>()
-    private let skipLock = NSLock()
-
-    /// Skip the clipboard change already on the pasteboard (ephemeral paste): call it after writing.
-    func skipNextCapture() {
-        let nextChangeCount = NSPasteboard.general.changeCount
-        skipLock.lock()
-        skippedChangeCounts.insert(nextChangeCount)
-        skipLock.unlock()
-    }
-
-    /// Check and consume a skip token. Returns true if this capture should be skipped.
-    func shouldSkipCapture() -> Bool {
-        let current = NSPasteboard.general.changeCount
-        skipLock.lock()
-        defer { skipLock.unlock() }
-        if skippedChangeCounts.remove(current) != nil {
-            return true
-        }
-        return false
-    }
-
     // MARK: - Thumbnail Cache
     private static let thumbnailCache = NSCache<NSString, NSImage>()
 
@@ -158,12 +133,6 @@ final class ClipService {
 extension ClipService {
     fileprivate func create() {
         lock.lock(); defer { lock.unlock() }
-
-        // Ephemeral paste: skip this clipboard change
-        if shouldSkipCapture() {
-            logger.debug("Skipping ephemeral clipboard capture")
-            return
-        }
 
         // Store types
         if !storeTypes.values.contains(NSNumber(value: true)) { return }
@@ -339,7 +308,9 @@ private extension UserDefaults {
 // MARK: - Clipboard snapshot
 struct ClipboardSnapshot {
     let string: String?
+    let types: [NSPasteboard.PasteboardType]
     let isPrivate: Bool
+    let changeCount: Int
 }
 
 extension ClipService {
@@ -355,8 +326,10 @@ extension ClipService {
             let types = pasteboard.types ?? []
             snapshotReadHook?()
             string = pasteboard.string(forType: .string)
-            if pasteboard.changeCount == count { return ClipboardSnapshot(string: string, isPrivate: isMarkedPrivate(types)) }
+            if pasteboard.changeCount == count {
+                return ClipboardSnapshot(string: string, types: types, isPrivate: isMarkedPrivate(types), changeCount: count)
+            }
         }
-        return ClipboardSnapshot(string: string, isPrivate: true)
+        return ClipboardSnapshot(string: string, types: [], isPrivate: true, changeCount: pasteboard.changeCount)
     }
 }

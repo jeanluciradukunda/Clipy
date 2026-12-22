@@ -18,6 +18,10 @@ final class PasteService {
     // MARK: - Properties
     fileprivate let lock = NSRecursiveLock(name: "com.clipy-app.Clipy.Pastable")
     let pasteboard: NSPasteboard
+    /// Tests use it to copy something between an ephemeral write and its paste.
+    var ephemeralWriteHook: (() -> Void)?
+    /// Tests use it to copy something just after the auto-clear.
+    var autoClearHook: (() -> Void)?
     fileprivate var isPastePlainText: Bool {
         guard AppEnvironment.current.defaults.bool(forKey: Constants.Beta.pastePlainText) else { return false }
 
@@ -89,15 +93,27 @@ extension PasteService {
 
     /// `concealed` adds the nspasteboard.org Concealed marker, so Clipy's own history and other clipboard managers
     /// that honour it skip the write (used for vault snippets).
-    func copyToPasteboard(with string: String, concealed: Bool = false) {
+    /// `ephemeralID` adds the Transient marker and the ID, so history and collect skip this very write, and the
+    /// auto-clear can tell it is still the one on the pasteboard.
+    /// Returns the change count of this write.
+    @discardableResult
+    func copyToPasteboard(with string: String, concealed: Bool = false, ephemeralID: Data? = nil) -> Int {
         lock.lock(); defer { lock.unlock() }
 
-        let types: [NSPasteboard.PasteboardType] = concealed ? [.clipyString, Self.concealedType] : [.clipyString]
-        pasteboard.declareTypes(types, owner: nil)
+        var types: [NSPasteboard.PasteboardType] = concealed ? [.clipyString, Self.concealedType] : [.clipyString]
+        if ephemeralID != nil { types += [Self.transientType, Self.ephemeralIDType] }
+        let revision = pasteboard.declareTypes(types, owner: nil)
         pasteboard.setString(string, forType: .clipyString)
+        if let ephemeralID {
+            pasteboard.setData(Data(), forType: Self.transientType)
+            pasteboard.setData(ephemeralID, forType: Self.ephemeralIDType)
+        }
+        return revision
     }
 
     static let concealedType = NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType")
+    static let transientType = NSPasteboard.PasteboardType("org.nspasteboard.TransientType")
+    static let ephemeralIDType = NSPasteboard.PasteboardType("com.clipy-app.Clipy.ephemeral-id")
 
     func copyToPasteboard(with clip: CPYClip) {
         lock.lock(); defer { lock.unlock() }
@@ -143,20 +159,19 @@ extension PasteService {
     /// but ClipService will NOT store it in history. Optionally auto-clears the
     /// pasteboard after a delay.
     func pasteEphemeral(with string: String, concealed: Bool = false) {
-        copyToPasteboard(with: string, concealed: concealed)
-        // After the write: writing bumps the change count the skip token must match
-        AppEnvironment.current.clipService.skipNextCapture()
-        let ephemeralChangeCount = pasteboard.changeCount
+        let ephemeralID = Data(UUID().uuidString.utf8)
+        let revision = copyToPasteboard(with: string, concealed: concealed, ephemeralID: ephemeralID)
+        ephemeralWriteHook?()
         paste()
 
         // Auto-clear pasteboard after configured delay
         let clearDelay = AppEnvironment.current.defaults.integer(forKey: Constants.UserDefaults.ephemeralAutoClearSeconds)
         if clearDelay > 0 {
-            DispatchQueue.main.asyncAfter(deadline: .now() + .seconds(clearDelay)) { [pasteboard] in
-                // Only clear if the pasteboard has not changed since we wrote the ephemeral content
-                if pasteboard.changeCount == ephemeralChangeCount {
+            DispatchQueue.main.asyncAfter(deadline: .now() + .seconds(clearDelay)) { [weak self, pasteboard] in
+                // Only this very write: a later copy has a newer revision, even one that restores its types
+                if pasteboard.changeCount == revision, pasteboard.data(forType: Self.ephemeralIDType) == ephemeralID {
                     pasteboard.clearContents()
-                    AppEnvironment.current.clipService.skipNextCapture()
+                    self?.autoClearHook?()
                 }
             }
         }
