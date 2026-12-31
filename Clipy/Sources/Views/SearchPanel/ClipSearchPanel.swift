@@ -316,18 +316,14 @@ class ClipSearchViewModel: ObservableObject {
         guard let clip = selectedClip() else { return }
         let text = clip.fullText.isEmpty ? clip.displayTitle : clip.fullText
         UsageMetricsService.shared.track(.pastePlainText)
-        let pasteboard = NSPasteboard.general
-        pasteboard.clearContents()
-        pasteboard.setString(text, forType: .string)
+        copyString(text)
         ClipSearchWindowController.shared.dismissAndPaste()
     }
 
     func copyTransformed(as event: MetricEvent = .textTransformed, _ transform: (String) -> String) {
         guard let clip = selectedClip() else { return }
         let text = clip.fullText.isEmpty ? clip.displayTitle : clip.fullText
-        let transformed = transform(text)
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(transformed, forType: .string)
+        copyString(transform(text))
         UsageMetricsService.shared.track(event)
     }
 
@@ -410,8 +406,9 @@ class ClipSearchViewModel: ObservableObject {
     }
 
     func copyString(_ string: String) {
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(string, forType: .string)
+        let pasteboard = AppEnvironment.current.pasteService.pasteboard
+        pasteboard.clearContents()
+        pasteboard.setString(string, forType: .string)
     }
 
     func reset() {
