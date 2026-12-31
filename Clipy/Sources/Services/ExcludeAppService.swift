@@ -97,7 +97,10 @@ extension ExcludeAppService {
     }
 
     func copiedProcessIsExcludedApplications(pasteboard: NSPasteboard) -> Bool {
-        guard let types = pasteboard.types else { return false }
+        copiedProcessIsExcludedApplications(types: pasteboard.types ?? [])
+    }
+
+    func copiedProcessIsExcludedApplications(types: [NSPasteboard.PasteboardType]) -> Bool {
         guard let application = types.compactMap({ Application(rawValue: $0.rawValue) }).first else { return false }
         return application.isExcluded(applications: applications)
     }

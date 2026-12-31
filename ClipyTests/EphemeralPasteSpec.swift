@@ -6,21 +6,35 @@ class EphemeralPasteSpec: QuickSpec {
     override class func spec() {
 
         describe("Ephemeral paste") {
+            var pasteboard: NSPasteboard!
+            var pastesWithCommand: Bool!
+
             beforeEach {
-                AppEnvironment.current.defaults.set(0, forKey: Constants.UserDefaults.ephemeralAutoClearSeconds)
+                let defaults = AppEnvironment.current.defaults
+                pastesWithCommand = defaults.bool(forKey: Constants.UserDefaults.inputPasteCommand)
+                defaults.set(false, forKey: Constants.UserDefaults.inputPasteCommand)
+                defaults.set(0, forKey: Constants.UserDefaults.ephemeralAutoClearSeconds)
+                pasteboard = NSPasteboard(name: NSPasteboard.Name("com.clipy-app.Clipy.tests.\(UUID().uuidString)"))
+                AppEnvironment.push(pasteService: PasteService(pasteboard: pasteboard))
             }
 
-            it("is skipped by the next capture, so the output never reaches history") {
-                AppEnvironment.current.pasteService.pasteEphemeral(with: "script output: hunter2")
-                expect(AppEnvironment.current.clipService.shouldSkipCapture()) == true
+            afterEach {
+                AppEnvironment.popLast()
+                pasteboard.releaseGlobally()
+                AppEnvironment.current.defaults.set(pastesWithCommand, forKey: Constants.UserDefaults.inputPasteCommand)
             }
 
-            it("skips that one capture only") {
+            it("marks the write itself, so the output never reaches history") {
                 AppEnvironment.current.pasteService.pasteEphemeral(with: "script output: hunter2")
-                _ = AppEnvironment.current.clipService.shouldSkipCapture()
-                NSPasteboard.general.clearContents()
-                NSPasteboard.general.setString("an ordinary copy", forType: .string)
-                expect(AppEnvironment.current.clipService.shouldSkipCapture()) == false
+                expect(pasteboard.string(forType: .string)) == "script output: hunter2"
+                expect(ClipService.snapshot(of: pasteboard).isPrivate) == true
+            }
+
+            it("leaves the next ordinary copy capturable") {
+                AppEnvironment.current.pasteService.pasteEphemeral(with: "script output: hunter2")
+                pasteboard.declareTypes([.string], owner: nil)
+                pasteboard.setString("an ordinary copy", forType: .string)
+                expect(ClipService.snapshot(of: pasteboard).isPrivate) == false
             }
         }
     }
