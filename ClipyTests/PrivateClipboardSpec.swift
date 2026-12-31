@@ -303,6 +303,17 @@ class PrivateClipboardSpec: QuickSpec {
                 body(pasteboard, service, queue)
             }
 
+            /// What a clipboard tool does when it puts back everything it saw, private types included.
+            func restore(_ pasteboard: NSPasteboard) {
+                let copies = (pasteboard.pasteboardItems ?? []).map { item -> NSPasteboardItem in
+                    let copy = NSPasteboardItem()
+                    for type in item.types { if let data = item.data(forType: type) { copy.setData(data, forType: type) } }
+                    return copy
+                }
+                pasteboard.clearContents()
+                pasteboard.writeObjects(copies)
+            }
+
             it("queues another app's copy that lands just after an ephemeral write, and leaves it") {
                 withEphemeralPaste { pasteboard, service, queue in
                     service.ephemeralWriteHook = {
@@ -319,18 +330,26 @@ class PrivateClipboardSpec: QuickSpec {
 
             it("leaves a later copy that restores the ephemeral write's own types") {
                 withEphemeralPaste { pasteboard, service, _ in
-                    service.ephemeralWriteHook = {
-                        let copies = (pasteboard.pasteboardItems ?? []).map { item -> NSPasteboardItem in
-                            let copy = NSPasteboardItem()
-                            for type in item.types { if let data = item.data(forType: type) { copy.setData(data, forType: type) } }
-                            return copy
-                        }
-                        pasteboard.clearContents()
-                        pasteboard.writeObjects(copies)
-                    }
+                    service.ephemeralWriteHook = { restore(pasteboard) }
                     service.pasteEphemeral(with: "script output")
                     service.ephemeralWriteHook = nil
                     expect(pasteboard.string(forType: .string)).toNever(beNil(), until: .milliseconds(1500))
+                }
+            }
+
+            it("leaves a copy that restores the same types between the auto-clear's two checks") {
+                withEphemeralPaste { pasteboard, service, _ in
+                    var checked = false
+                    var cleared = false
+                    service.autoClearCheckHook = {
+                        restore(pasteboard)
+                        checked = true
+                    }
+                    service.autoClearHook = { cleared = true }
+                    service.pasteEphemeral(with: "script output")
+                    expect(checked).toEventually(beTrue(), timeout: .seconds(3))
+                    expect(cleared) == false
+                    expect(pasteboard.string(forType: .string)) == "script output"
                 }
             }
 

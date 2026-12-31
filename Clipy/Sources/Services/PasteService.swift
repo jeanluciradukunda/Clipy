@@ -20,6 +20,8 @@ final class PasteService {
     let pasteboard: NSPasteboard
     /// Tests use it to copy something between an ephemeral write and its paste.
     var ephemeralWriteHook: (() -> Void)?
+    /// Tests use it to copy something between the auto-clear's two checks.
+    var autoClearCheckHook: (() -> Void)?
     /// Tests use it to copy something just after the auto-clear.
     var autoClearHook: (() -> Void)?
     fileprivate var isPastePlainText: Bool {
@@ -168,11 +170,12 @@ extension PasteService {
         let clearDelay = AppEnvironment.current.defaults.integer(forKey: Constants.UserDefaults.ephemeralAutoClearSeconds)
         if clearDelay > 0 {
             DispatchQueue.main.asyncAfter(deadline: .now() + .seconds(clearDelay)) { [weak self, pasteboard] in
-                // Only this very write: a later copy has a newer revision, even one that restores its types
-                if pasteboard.changeCount == revision, pasteboard.data(forType: Self.ephemeralIDType) == ephemeralID {
-                    pasteboard.clearContents()
-                    self?.autoClearHook?()
-                }
+                // Only this very write. The revision is read last: a copy that restores the ID between the two reads has a newer one
+                guard pasteboard.data(forType: Self.ephemeralIDType) == ephemeralID else { return }
+                self?.autoClearCheckHook?()
+                guard pasteboard.changeCount == revision else { return }
+                pasteboard.clearContents()
+                self?.autoClearHook?()
             }
         }
     }
