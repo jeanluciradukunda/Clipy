@@ -5,6 +5,18 @@ import Nimble
 class RadarActionMetricsSpec: QuickSpec {
     override class func spec() {
 
+        var pasteboard: NSPasteboard!
+
+        beforeEach {
+            pasteboard = NSPasteboard(name: NSPasteboard.Name("com.clipy-app.Clipy.tests.\(UUID().uuidString)"))
+            AppEnvironment.push(pasteService: PasteService(pasteboard: pasteboard))
+        }
+
+        afterEach {
+            AppEnvironment.popLast()
+            pasteboard.releaseGlobally()
+        }
+
         func count(_ event: MetricEvent) -> Int {
             return MainActor.assumeIsolated { UsageMetricsService.shared.counters[event.rawValue] ?? 0 }
         }
@@ -25,7 +37,7 @@ class RadarActionMetricsSpec: QuickSpec {
                 let before = count(.textTransformed)
                 MainActor.assumeIsolated { model.copyTransformed { $0.uppercased() } }
                 expect(count(.textTransformed)) == before + 1
-                expect(NSPasteboard.general.string(forType: .string)) == "HELLO"
+                expect(pasteboard.string(forType: .string)) == "HELLO"
             }
 
             it("counts JSON formatting as JSON, not as a transform") {
@@ -33,6 +45,7 @@ class RadarActionMetricsSpec: QuickSpec {
                 let json = count(.jsonFormatted), transform = count(.textTransformed)
                 MainActor.assumeIsolated { model.copyTransformed(as: .jsonFormatted) { JSONFormatter.prettyPrint($0) ?? $0 } }
                 expect(count(.jsonFormatted)) == json + 1
+                expect(pasteboard.string(forType: .string)).to(contain("\"a\""))
                 expect(count(.textTransformed)) == transform
             }
 
@@ -41,7 +54,7 @@ class RadarActionMetricsSpec: QuickSpec {
                 let before = count(.urlCleaned)
                 MainActor.assumeIsolated { model.copyCleanedURL(from: "https://example.com/page?utm_source=news&id=7") }
                 expect(count(.urlCleaned)) == before + 1
-                expect(NSPasteboard.general.string(forType: .string)) == "https://example.com/page?id=7"
+                expect(pasteboard.string(forType: .string)) == "https://example.com/page?id=7"
             }
 
             it("does not count a URL with nothing to clean") {
@@ -65,6 +78,7 @@ class RadarActionMetricsSpec: QuickSpec {
                 let before = count(.queueUsed)
                 queue.pasteNext()
                 expect(count(.queueUsed)) == before + 1
+                expect(pasteboard.string(forType: .string)) == "one"
             }
 
             it("counts pasting the merged queue") {
@@ -74,6 +88,7 @@ class RadarActionMetricsSpec: QuickSpec {
                 let before = count(.queueUsed)
                 queue.pasteMerged()
                 expect(count(.queueUsed)) == before + 1
+                expect(pasteboard.string(forType: .string)) == "one\ntwo"
             }
         }
     }

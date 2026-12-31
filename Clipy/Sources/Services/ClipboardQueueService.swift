@@ -149,7 +149,7 @@ final class ClipboardQueueService: ObservableObject {
         let sep = separator == .custom ? (customSeparator ?? "\n") : separator.value
         let merged = queue.map(\.content).joined(separator: sep)
 
-        let pasteboard = NSPasteboard.general
+        let pasteboard = AppEnvironment.current.pasteService.pasteboard
         pasteboard.clearContents()
         pasteboard.setString(merged, forType: .string)
 
@@ -174,7 +174,7 @@ final class ClipboardQueueService: ObservableObject {
         }
 
         let item = queue[sequentialIndex]
-        let pasteboard = NSPasteboard.general
+        let pasteboard = AppEnvironment.current.pasteService.pasteboard
         pasteboard.clearContents()
         pasteboard.setString(item.content, forType: .string)
         sequentialIndex += 1
