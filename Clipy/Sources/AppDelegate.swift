@@ -254,6 +254,11 @@ extension AppDelegate: NSApplicationDelegate {
             let legacyFolder = (CPYUtilities.applicationSupportFolder() as NSString).deletingLastPathComponent
                 + "/" + LegacyClipFolderMigration.legacyFolderName
             LegacyClipFolderMigration.relocate(in: realm, legacyFolder: legacyFolder, folder: CPYUtilities.applicationSupportFolder())
+            do {
+                try SnippetTemplateLibrary.upgradeRetiredBodies(in: realm)
+            } catch {
+                logger.error("Retired snippet upgrade failed: \(error.localizedDescription)")
+            }
         }
         // Check Accessibility Permission
         AppEnvironment.current.accessibilityService.isAccessibilityEnabled(isPrompt: true)
