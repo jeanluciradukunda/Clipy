@@ -178,6 +178,7 @@ class ClipSearchViewModel: ObservableObject {
     @Published var isRunningOCR = false
 
     private var allClips = [ClipItemViewModel]()
+    private var isCleared = false
     private var cancellables = Set<AnyCancellable>()
 
     // Quick select by position. Holding ⌘ makes the release the completion signal; without it,
@@ -212,7 +213,7 @@ class ClipSearchViewModel: ObservableObject {
     }
 
     func loadClips() {
-        guard let realm = Realm.safeInstance() else { return }
+        guard !isCleared, let realm = Realm.safeInstance() else { return }
         let results = realm.objects(CPYClip.self)
             .sorted(byKeyPath: #keyPath(CPYClip.updateTime), ascending: false)
 
@@ -376,8 +377,7 @@ class ClipSearchViewModel: ObservableObject {
         ocrText = nil
         let clipHash = clip.dataHash
         OCRService.recognizeText(in: image) { [weak self] text in
-            self?.ocrText = text
-            self?.isRunningOCR = false
+            self?.finishOCR(with: text)
             // Cache OCR result in Realm
             if let text, let realm = Realm.safeInstance(),
                let clip = realm.object(ofType: CPYClip.self, forPrimaryKey: clipHash) {
@@ -424,10 +424,21 @@ class ClipSearchViewModel: ObservableObject {
         loadCachedOCR()
     }
 
+    /// The panel closed for good: SwiftUI can keep this model alive until the next panel opens, so it lets go of the clip text itself.
     func clearSensitiveData() {
+        isCleared = true
+        digitCapture.reset()
+        searchText = ""
+        selectedIndices = []
         allClips = []
         clips = []
         ocrText = nil
+    }
+
+    func finishOCR(with text: String?) {
+        isRunningOCR = false
+        guard !isCleared else { return }
+        ocrText = text
     }
 
     /// Auto-load cached OCR text for the selected clip (if it's an image with stored OCR)
@@ -443,7 +454,7 @@ class ClipSearchViewModel: ObservableObject {
 // MARK: - Main Panel View
 // swiftlint:disable:next type_body_length
 struct ClipSearchPanelView: View {
-    @StateObject private var viewModel = ClipSearchViewModel()
+    @ObservedObject var viewModel: ClipSearchViewModel
     @ObservedObject private var queueService = ClipboardQueueService.shared
     @ObservedObject private var shortcuts = PanelShortcutService.shared
     @AppStorage(Constants.UserDefaults.searchPanelQuickPasteRequiresCommand)
@@ -491,9 +502,6 @@ struct ClipSearchPanelView: View {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
                 isSearchFocused = true
             }
-        }
-        .onDisappear {
-            viewModel.clearSensitiveData()
         }
         .onKeyPress(.upArrow, phases: [.down, .repeat]) { press in
             if press.modifiers.contains(.shift) { viewModel.extendSelection(by: -1); return .handled }
@@ -1544,6 +1552,7 @@ class KeyablePanel: NSPanel {
 // MARK: - Window Controller
 class ClipSearchWindowController: NSWindowController, NSWindowDelegate {
     static let shared = ClipSearchWindowController()
+    private(set) var viewModel: ClipSearchViewModel?
 
     private init() {
         let panel = KeyablePanel(
@@ -1581,8 +1590,12 @@ class ClipSearchWindowController: NSWindowController, NSWindowDelegate {
     func show() {
         guard let panel = window else { return }
 
+        discardContent()
+
         // Fresh SwiftUI view each time
-        let hostView = NSHostingView(rootView: ClipSearchPanelView(onDismiss: { [weak self] in
+        let viewModel = ClipSearchViewModel()
+        self.viewModel = viewModel
+        let hostView = NSHostingView(rootView: ClipSearchPanelView(viewModel: viewModel, onDismiss: { [weak self] in
             self?.dismiss()
         }).defaultAppStorage(AppEnvironment.current.defaults))
         hostView.frame = NSRect(x: 0, y: 0, width: 720, height: 520)
@@ -1610,6 +1623,14 @@ class ClipSearchWindowController: NSWindowController, NSWindowDelegate {
 
     func dismiss() {
         window?.orderOut(nil)
+        discardContent()
+    }
+
+    private func discardContent() {
+        viewModel?.clearSensitiveData()
+        viewModel = nil
+        // Drawn once more while empty, or SwiftUI holds on to the rows it last drew
+        window?.contentView?.layoutSubtreeIfNeeded()
         window?.contentView = nil
     }
 
@@ -1623,7 +1644,7 @@ class ClipSearchWindowController: NSWindowController, NSWindowDelegate {
     }
 
     func windowWillClose(_ notification: Notification) {
-        window?.contentView = nil
+        discardContent()
     }
 
     func windowDidResignKey(_ notification: Notification) {
