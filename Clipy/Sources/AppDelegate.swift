@@ -10,7 +10,6 @@
 //
 
 import Cocoa
-import Sparkle
 import Combine
 import RealmSwift
 import TipKit
@@ -30,6 +29,10 @@ class AppDelegate: NSObject, NSMenuItemValidation {
     // MARK: - Init
     override func awakeFromNib() {
         super.awakeFromNib()
+        if TestIsolation.isRunningTests {
+            Realm.Configuration.defaultConfiguration = Realm.Configuration(inMemoryIdentifier: TestIsolation.suiteName)
+            return
+        }
         Realm.migration()
     }
 
@@ -125,6 +128,7 @@ class AppDelegate: NSObject, NSMenuItemValidation {
             return
         }
 
+        MainActor.assumeIsolated { UsageMetricsService.shared.track(.pasteFromMenu) }
         AppEnvironment.current.pasteService.paste(with: clip)
     }
 
@@ -137,7 +141,8 @@ class AppDelegate: NSObject, NSMenuItemValidation {
             NSSound.beep()
             return
         }
-        guard let snippet = realm.object(ofType: CPYSnippet.self, forPrimaryKey: primaryKey) else {
+        guard let snippet = realm.object(ofType: CPYSnippet.self, forPrimaryKey: primaryKey),
+              MainActor.assumeIsolated({ VaultAuthService.shared.allows(snippet) }) else {
             NSSound.beep()
             return
         }
@@ -145,23 +150,30 @@ class AppDelegate: NSObject, NSMenuItemValidation {
         switch snippet.type {
         case .plainText:
             let processed = SnippetVariableProcessor.process(snippet.content)
-            AppEnvironment.current.pasteService.copyToPasteboard(with: processed)
+            AppEnvironment.current.pasteService.copyToPasteboard(with: processed.text, concealed: snippet.isInVault || processed.isPrivate)
             AppEnvironment.current.pasteService.paste()
         case .script:
             let script = snippet.content
             let shell = snippet.scriptShell
             let timeout = TimeInterval(snippet.scriptTimeout)
             let ephemeral = snippet.isEphemeral
+            let concealed = snippet.isInVault
+            let vaultFolderID = snippet.folder.flatMap { $0.isVault ? $0.identifier : nil }
+            let generation = MainActor.assumeIsolated { VaultAuthService.shared.lockGeneration }
             ScriptExecutionService.execute(script: script, shell: shell, timeout: timeout) { result in
+                if let vaultFolderID,
+                   !MainActor.assumeIsolated({ VaultAuthService.shared.isStillUnlocked(vaultFolderID, since: generation) }) {
+                    return
+                }
                 if result.timedOut {
                     Self.showScriptError("Script timed out after \(Int(timeout))s")
                 } else if result.exitCode != 0 {
                     let detail = result.error ?? "No error output"
                     Self.showScriptError("Script failed (exit \(result.exitCode)): \(detail)")
                 } else if ephemeral {
-                    AppEnvironment.current.pasteService.pasteEphemeral(with: result.output)
+                    AppEnvironment.current.pasteService.pasteEphemeral(with: result.output, concealed: concealed || result.clipboardWasPrivate)
                 } else {
-                    AppEnvironment.current.pasteService.copyToPasteboard(with: result.output)
+                    AppEnvironment.current.pasteService.copyToPasteboard(with: result.output, concealed: concealed || result.clipboardWasPrivate)
                     AppEnvironment.current.pasteService.paste()
                 }
             }
@@ -182,6 +194,16 @@ class AppDelegate: NSObject, NSMenuItemValidation {
     }
 
     // MARK: - Login Item Methods
+    /// Clipy Dev runs from a build folder: it never asks to launch at login, and it changes the login
+    /// item only when the setting is toggled, so launching a build never replaces an existing one.
+    static var appliesLoginItemAtLaunch: Bool {
+        #if DEBUG
+            return false
+        #else
+            return true
+        #endif
+    }
+
     private func promptToAddLoginItems() {
         let alert = NSAlert()
         alert.messageText = L10n.launchClipyOnSystemStartup
@@ -222,23 +244,29 @@ class AppDelegate: NSObject, NSMenuItemValidation {
 extension AppDelegate: NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ aNotification: Notification) {
+        guard !TestIsolation.isRunningTests else { return }
         // Environments
         AppEnvironment.replaceCurrent(environment: AppEnvironment.fromStorage())
         // UserDefaults
         CPYUtilities.registerUserDefaultKeys()
+        // Before the clean-up starts, so it never sees the moved files as orphans
+        if let realm = Realm.safeInstance() {
+            let legacyFolder = (CPYUtilities.applicationSupportFolder() as NSString).deletingLastPathComponent
+                + "/" + LegacyClipFolderMigration.legacyFolderName
+            LegacyClipFolderMigration.relocate(in: realm, legacyFolder: legacyFolder, folder: CPYUtilities.applicationSupportFolder())
+            do {
+                try SnippetTemplateLibrary.upgradeRetiredBodies(in: realm)
+            } catch {
+                logger.error("Retired snippet upgrade failed: \(error.localizedDescription)")
+            }
+        }
         // Check Accessibility Permission
         AppEnvironment.current.accessibilityService.isAccessibilityEnabled(isPrompt: true)
 
         // Show Login Item
-        if !AppEnvironment.current.defaults.bool(forKey: Constants.UserDefaults.loginItem) && !AppEnvironment.current.defaults.bool(forKey: Constants.UserDefaults.suppressAlertForLoginItem) {
+        if Self.appliesLoginItemAtLaunch && !AppEnvironment.current.defaults.bool(forKey: Constants.UserDefaults.loginItem) && !AppEnvironment.current.defaults.bool(forKey: Constants.UserDefaults.suppressAlertForLoginItem) {
             promptToAddLoginItems()
         }
-
-        // Sparkle
-        let updater = SUUpdater.shared()
-        updater?.feedURL = Constants.Application.appcastURL
-        updater?.automaticallyChecksForUpdates = AppEnvironment.current.defaults.bool(forKey: Constants.Update.enableAutomaticCheck)
-        updater?.updateCheckInterval = TimeInterval(AppEnvironment.current.defaults.integer(forKey: Constants.Update.checkInterval))
 
         // Binding Events
         bind()
@@ -273,6 +301,7 @@ private extension AppDelegate {
         // Login Item
         AppEnvironment.current.defaults
             .publisher(for: \.clipyLoginItem)
+            .dropFirst(Self.appliesLoginItemAtLaunch ? 0 : 1)
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in
                 self?.reflectLoginItemState()

@@ -40,10 +40,37 @@ enum PreferenceTab: String, Identifiable {
     /// Tabs visible by default (developer tab requires dev mode)
     static var visibleTabs: [PreferenceTab] {
         var tabs: [PreferenceTab] = [.general, .menu, .types, .shortcuts, .excludedApps, .plugins, .updates]
-        if UserDefaults.standard.bool(forKey: Constants.Developer.devModeEnabled) {
+        if AppEnvironment.current.defaults.bool(forKey: Constants.Developer.devModeEnabled) {
             tabs.append(.developer)
         }
         return tabs
+    }
+}
+
+struct PreferenceSidebarRow: View {
+    let tab: PreferenceTab
+    let isSelected: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 8) {
+                Image(systemName: tab.icon)
+                    .font(.system(size: 13))
+                    .foregroundStyle(isSelected ? .white : tab == .developer ? .orange : .secondary)
+                    .frame(width: 22)
+                Text(tab.rawValue)
+                    .font(.system(size: 12, weight: isSelected ? .medium : .regular))
+                    .foregroundStyle(isSelected ? .white : .primary)
+                Spacer()
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .background(isSelected ? SwiftUI.Color.accentColor : SwiftUI.Color.clear)
+            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+        }
+        .buttonStyle(.plain)
     }
 }
 
@@ -57,25 +84,9 @@ struct ModernPreferencesView: View {
             // Sidebar
             VStack(spacing: 2) {
                 ForEach(PreferenceTab.visibleTabs) { tab in
-                    Button {
+                    PreferenceSidebarRow(tab: tab, isSelected: selectedTab == tab) {
                         selectedTab = tab
-                    } label: {
-                        HStack(spacing: 8) {
-                            Image(systemName: tab.icon)
-                                .font(.system(size: 13))
-                                .foregroundStyle(selectedTab == tab ? .white : tab == .developer ? .orange : .secondary)
-                                .frame(width: 22)
-                            Text(tab.rawValue)
-                                .font(.system(size: 12, weight: selectedTab == tab ? .medium : .regular))
-                                .foregroundStyle(selectedTab == tab ? .white : .primary)
-                            Spacer()
-                        }
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 6)
-                        .background(selectedTab == tab ? SwiftUI.Color.accentColor : SwiftUI.Color.clear)
-                        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                     }
-                    .buttonStyle(.plain)
                 }
                 Spacer()
 
@@ -145,6 +156,9 @@ struct GeneralPreferencesView: View {
     @AppStorage(Constants.Snippets.useModernPicker)
     private var useModernSnippetPicker = true
 
+    @AppStorage(Constants.UserDefaults.closeSearchPanelOnFocusLoss)
+    private var closeSearchPanelOnFocusLoss = false
+
     @AppStorage(Constants.UserDefaults.ephemeralAutoClearSeconds)
     private var ephemeralAutoClear = 30
 
@@ -160,6 +174,7 @@ struct GeneralPreferencesView: View {
                 Toggle("Input \u{2318}V after selecting a clip", isOn: $inputPasteCommand)
                 Toggle("Send crash reports & error logs", isOn: $collectCrashReport)
                 Toggle("Use modern snippet picker", isOn: $useModernSnippetPicker)
+                Toggle("Close the search panel when clicking elsewhere", isOn: $closeSearchPanelOnFocusLoss)
             } header: {
                 Label("Behavior", systemImage: "switch.2")
             }
@@ -825,22 +840,29 @@ struct StatsForNerdsView: View {
     }
 
     private var radarData: [(label: String, value: Double)] {
-        let features: [(String, String)] = [
-            ("Paste", "pasteFromPanel"),
-            ("Search", "searchPerformed"),
-            ("OCR", "ocrUsed"),
-            ("Pin", "pinToggled"),
-            ("Share", "shareUsed"),
-            ("Queue", "queueUsed"),
-            ("Vault", "vaultUnlocked"),
-            ("Snippets", "snippetPasted"),
-            ("Plain Text", "pastePlainText"),
-            ("URL Clean", "urlCleaned"),
-            ("JSON", "jsonFormatted"),
-            ("Transform", "textTransformed"),
+        Self.radarValues(counters: metrics.counters)
+    }
+
+    /// Scaled against the busiest radar axis, not every counter: `clipsCopied` is not on the
+    /// radar and usually dwarfs the rest, which flattened the chart to a dot (#98).
+    static func radarValues(counters: [String: Int]) -> [(label: String, value: Double)] {
+        let features: [(String, [String])] = [
+            ("Paste", ["pasteFromPanel", "pasteFromMenu", "pasteFromHotkey"]),
+            ("Search", ["searchPerformed"]),
+            ("OCR", ["ocrUsed"]),
+            ("Pin", ["pinToggled"]),
+            ("Share", ["shareUsed"]),
+            ("Queue", ["queueUsed"]),
+            ("Vault", ["vaultUnlocked"]),
+            ("Snippets", ["snippetPasted"]),
+            ("Plain Text", ["pastePlainText"]),
+            ("URL Clean", ["urlCleaned"]),
+            ("JSON", ["jsonFormatted"]),
+            ("Transform", ["textTransformed"])
         ]
-        let maxVal = max(1.0, Double(metrics.counters.values.max() ?? 1))
-        return features.map { (label: $0.0, value: Double(metrics.counters[$0.1] ?? 0) / maxVal) }
+        let totals = features.map { feature in feature.1.reduce(0) { $0 + (counters[$1] ?? 0) } }
+        let maxVal = Double(max(1, totals.max() ?? 1))
+        return zip(features, totals).map { (label: $0.0, value: Double($1) / maxVal) }
     }
 
     private var recentDailyData: [(day: String, count: Int)] {
@@ -1090,7 +1112,7 @@ struct ClipboardTypesPreferencesView: View {
     }
 
     private func loadTypes() {
-        if let dict = UserDefaults.standard.object(forKey: Constants.UserDefaults.storeTypes) as? [String: NSNumber] {
+        if let dict = AppEnvironment.current.defaults.object(forKey: Constants.UserDefaults.storeTypes) as? [String: NSNumber] {
             storeTypes = dict.mapValues { $0.boolValue }
         } else {
             // Default: all enabled
@@ -1100,7 +1122,7 @@ struct ClipboardTypesPreferencesView: View {
 
     private func saveTypes() {
         let nsDict = storeTypes.mapValues { NSNumber(value: $0) }
-        UserDefaults.standard.set(nsDict, forKey: Constants.UserDefaults.storeTypes)
+        AppEnvironment.current.defaults.set(nsDict, forKey: Constants.UserDefaults.storeTypes)
     }
 }
 
@@ -1335,6 +1357,15 @@ struct PluginsPreferencesView: View {
     }
 }
 
+/// Clipy Dev must never download a release and install it over /Applications/Clipy.app
+enum SelfUpdate {
+    #if DEBUG
+    static let isAvailable = false
+    #else
+    static let isAvailable = true
+    #endif
+}
+
 struct UpdatesPreferencesView: View {
     @State private var state: UpdateState = .idle
     @State private var latestVersion: String?
@@ -1354,11 +1385,18 @@ struct UpdatesPreferencesView: View {
                         .foregroundStyle(.secondary)
                 }
 
-                // Status row
-                statusView
+                if SelfUpdate.isAvailable {
+                    // Status row
+                    statusView
 
-                // Action buttons
-                actionButtons
+                    // Action buttons
+                    actionButtons
+                } else {
+                    Label("Clipy Dev doesn't update itself. Rebuild from source, or install a release separately.",
+                          systemImage: "hammer")
+                        .font(.system(size: 12))
+                        .foregroundStyle(.secondary)
+                }
             } header: {
                 Label("Software Updates", systemImage: "arrow.triangle.2.circlepath")
             } footer: {
@@ -1369,7 +1407,7 @@ struct UpdatesPreferencesView: View {
         }
         .formStyle(.grouped)
         .scrollContentBackground(.hidden)
-        .onAppear { checkForUpdates() }
+        .onAppear { if SelfUpdate.isAvailable { checkForUpdates() } }
     }
 
     // MARK: - Status View
@@ -1467,6 +1505,7 @@ struct UpdatesPreferencesView: View {
     // MARK: - Check
 
     private func checkForUpdates() {
+        guard SelfUpdate.isAvailable else { return }
         state = .checking
         Task {
             do {
@@ -1488,7 +1527,7 @@ struct UpdatesPreferencesView: View {
 
                 await MainActor.run {
                     latestVersion = version
-                    if version == currentVersion {
+                    if !UpdateVerifier.isNewer(version, than: currentVersion) {
                         state = .upToDate
                     } else if let dmgURL {
                         state = .available(version: version, downloadURL: dmgURL)
@@ -1505,6 +1544,7 @@ struct UpdatesPreferencesView: View {
     // MARK: - Download & Install
 
     private func downloadAndInstall(from urlString: String) {
+        guard SelfUpdate.isAvailable else { return }
         guard let url = URL(string: urlString) else { return }
         state = .downloading(progress: 0)
 
@@ -1521,18 +1561,14 @@ struct UpdatesPreferencesView: View {
                 // Mount DMG
                 let mountProcess = Process()
                 mountProcess.executableURL = URL(fileURLWithPath: "/usr/bin/hdiutil")
-                mountProcess.arguments = ["attach", dmgPath.path, "-nobrowse", "-quiet"]
+                mountProcess.arguments = ["attach", dmgPath.path, "-nobrowse", "-plist"]
                 let mountPipe = Pipe()
                 mountProcess.standardOutput = mountPipe
                 try mountProcess.run()
+                let attachOutput = mountPipe.fileHandleForReading.readDataToEndOfFile()
                 mountProcess.waitUntilExit()
 
-                // Find mounted volume
-                let volumePath = try FileManager.default.contentsOfDirectory(atPath: "/Volumes")
-                    .first(where: { $0.hasPrefix("Clipy") })
-                    .map { "/Volumes/\($0)" }
-
-                guard let volume = volumePath else {
+                guard let volume = UpdateVerifier.mountPoint(fromAttachPlist: attachOutput) else {
                     await MainActor.run { state = .failed(message: "Could not mount DMG") }
                     return
                 }
@@ -1557,6 +1593,20 @@ struct UpdatesPreferencesView: View {
                 try FileManager.default.createDirectory(at: stagingDir, withIntermediateDirectories: true)
                 let stagedURL = stagingDir.appendingPathComponent(appName)
                 try FileManager.default.copyItem(at: URL(fileURLWithPath: sourceApp), to: stagedURL)
+
+                do {
+                    try UpdateVerifier.verify(appAt: stagedURL)
+                    try UpdateVerifier.verifyNewer(appAt: stagedURL, than: currentVersion)
+                } catch {
+                    try? FileManager.default.removeItem(at: stagingDir)
+                    let detach = Process()
+                    detach.executableURL = URL(fileURLWithPath: "/usr/bin/hdiutil")
+                    detach.arguments = ["detach", volume, "-quiet"]
+                    try? detach.run()
+                    detach.waitUntilExit()
+                    await MainActor.run { state = .failed(message: "The update could not be verified as a newer, signed Clipy, so it was not installed") }
+                    return
+                }
 
                 // Unmount DMG before the swap so a failure cannot leak a mounted volume
                 let detachProcess = Process()
@@ -1609,6 +1659,11 @@ struct LegacyPanelView: NSViewControllerRepresentable {
 // MARK: - Shortcuts Preferences
 
 struct ShortcutsPreferencesView: View {
+    @AppStorage(Constants.UserDefaults.searchPanelQuickPasteRequiresCommand)
+    private var searchPanelNeedsCommand = false
+    @AppStorage(Constants.UserDefaults.snippetPickerQuickPasteRequiresCommand)
+    private var snippetPickerNeedsCommand = false
+
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
@@ -1637,6 +1692,29 @@ struct ShortcutsPreferencesView: View {
                 }
                 .padding(.horizontal, 44)
                 .popoverTip(CustomizeShortcutsTip(), arrowEdge: .leading)
+
+                Divider()
+                    .padding(.horizontal, 44)
+
+                // Quick paste modifier — opt-in ahead of becoming the default, see issue #110
+                VStack(alignment: .leading, spacing: 6) {
+                    Label("Quick Paste", systemImage: "number")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(.secondary)
+
+                    Toggle("Search panel: quick paste requires \u{2318}", isOn: $searchPanelNeedsCommand)
+                    Toggle("Snippet picker: quick paste requires \u{2318}", isOn: $snippetPickerNeedsCommand)
+
+                    Text("Frees that panel's number keys for searching. Quick paste becomes: hold \u{2318}, type a "
+                         + "position, release to paste. \u{238B} cancels before anything is pasted. No waiting after "
+                         + "a single digit, and no two-digit limit. The search panel is planned to default to this "
+                         + "in a coming release, because copied text so often contains digits. Snippet titles rarely "
+                         + "do, so the picker is likely to keep its bare number keys.")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(.horizontal, 44)
             }
             .padding(.vertical, 12)
         }
@@ -1653,6 +1731,7 @@ struct PanelShortcutsList: View {
         ShortcutRow(name: "Delete clip", shortcut: service.delete, onRecord: { service.save($0) })
         ShortcutRow(name: "OCR (image clips)", shortcut: service.ocr, onRecord: { service.save($0) })
         ShortcutRow(name: "Share (image clips)", shortcut: service.share, onRecord: { service.save($0) })
+        ShortcutRow(name: "Cycle type filter", shortcut: service.cycleFilter, onRecord: { service.save($0) })
 
         HStack {
             Spacer()
@@ -1774,7 +1853,7 @@ class ModernPreferencesWindowController: NSWindowController {
 
         super.init(window: window)
 
-        window.contentView = NSHostingView(rootView: ModernPreferencesView())
+        window.contentView = NSHostingView(rootView: ModernPreferencesView().defaultAppStorage(AppEnvironment.current.defaults))
         window.delegate = self
     }
 

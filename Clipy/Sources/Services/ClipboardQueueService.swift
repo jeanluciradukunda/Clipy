@@ -121,7 +121,11 @@ final class ClipboardQueueService: ObservableObject {
     }
 
     private func captureCurrentClipboard() {
-        let pasteboard = NSPasteboard.general
+        capture(from: NSPasteboard.general)
+    }
+
+    func capture(from pasteboard: NSPasteboard) {
+        if ClipService.isMarkedPrivate(pasteboard.types ?? []) { return }
         guard let string = pasteboard.string(forType: .string), !string.isEmpty else { return }
 
         // Don't add duplicates of the last item
@@ -151,6 +155,7 @@ final class ClipboardQueueService: ObservableObject {
 
         // Increment ClipService's change count so it doesn't re-record our paste
         AppEnvironment.current.clipService.incrementChangeCount()
+        MainActor.assumeIsolated { UsageMetricsService.shared.track(.queueUsed) }
 
         stopCollecting()
 
@@ -173,6 +178,7 @@ final class ClipboardQueueService: ObservableObject {
         pasteboard.clearContents()
         pasteboard.setString(item.content, forType: .string)
         sequentialIndex += 1
+        MainActor.assumeIsolated { UsageMetricsService.shared.track(.queueUsed) }
 
         // Increment ClipService's change count so it doesn't re-record our paste
         AppEnvironment.current.clipService.incrementChangeCount()

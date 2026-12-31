@@ -25,6 +25,13 @@ enum ClipFilter: String, CaseIterable, Identifiable {
 
     var id: String { rawValue }
 
+    /// The next chip in the filter bar, wrapping from the last one back to `.all`.
+    var next: ClipFilter {
+        let chips = Self.allCases
+        guard let index = chips.firstIndex(of: self) else { return .all }
+        return chips[(index + 1) % chips.count]
+    }
+
     var icon: String {
         switch self {
         case .all: return "tray.full"
@@ -173,46 +180,29 @@ class ClipSearchViewModel: ObservableObject {
     private var allClips = [ClipItemViewModel]()
     private var cancellables = Set<AnyCancellable>()
 
-    // Two-digit quick select: type "1" then "5" quickly to select item 15
-    var digitBuffer = ""
-    var digitTimer: DispatchWorkItem?
+    // Quick select by position. Holding ⌘ makes the release the completion signal; without it,
+    // a bare digit has to wait out a debounce in case a second one follows.
+    let digitCapture = QuickPasteDigitBuffer()
+    static let legacyDigitDebounce: TimeInterval = 0.08
 
-    func handleDigitPress(_ digit: Character) {
-        digitTimer?.cancel()
-        digitBuffer.append(digit)
+    func handleDigitPress(_ digit: Character, requiresCommand: Bool) {
+        digitCapture.press(digit, mode: requiresCommand ? .commandHold : .legacyDebounce(Self.legacyDigitDebounce))
+    }
 
-        if digitBuffer.count >= 2 {
-            // Two digits entered — select immediately
-            if let num = Int(digitBuffer) {
-                let index = num - 1
-                if index >= 0 && index < clips.count {
-                    selectedIndex = index
-                    selectedIndices = [index]
-                    pasteSelected()
-                }
-            }
-            digitBuffer = ""
-            return
-        }
-
-        // Wait briefly for a second digit
-        let timer = DispatchWorkItem { [weak self] in
-            guard let self, !self.digitBuffer.isEmpty else { return }
-            if let num = Int(self.digitBuffer) {
-                let index = num - 1
-                if index >= 0 && index < self.clips.count {
-                    self.selectedIndex = index
-                    self.selectedIndices = [index]
-                    self.pasteSelected()
-                }
-            }
-            self.digitBuffer = ""
-        }
-        digitTimer = timer
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.08, execute: timer)
+    func pasteQuickPosition(_ position: Int) {
+        // Resolution can land after the panel was dismissed mid-gesture; do not paste behind its back.
+        guard ClipSearchWindowController.shared.window?.isVisible == true else { return }
+        let index = position - 1
+        guard index >= 0, index < clips.count else { return }
+        selectedIndex = index
+        selectedIndices = [index]
+        pasteSelected()
     }
 
     init() {
+        digitCapture.onResolve = { [weak self] position in
+            self?.pasteQuickPosition(position)
+        }
         // React to search text or filter changes
         Publishers.CombineLatest($searchText.debounce(for: .milliseconds(60), scheduler: DispatchQueue.main), $activeFilter)
             .sink { [weak self] query, filter in
@@ -284,6 +274,10 @@ class ClipSearchViewModel: ObservableObject {
         selectedIndices = [selectedIndex]
     }
 
+    func advanceFilter() {
+        activeFilter = activeFilter.next
+    }
+
     func moveSelection(by offset: Int) {
         guard !clips.isEmpty else { return }
         selectedIndex = max(0, min(clips.count - 1, selectedIndex + offset))
@@ -328,12 +322,19 @@ class ClipSearchViewModel: ObservableObject {
         ClipSearchWindowController.shared.dismissAndPaste()
     }
 
-    func copyTransformed(_ transform: (String) -> String) {
+    func copyTransformed(as event: MetricEvent = .textTransformed, _ transform: (String) -> String) {
         guard let clip = selectedClip() else { return }
         let text = clip.fullText.isEmpty ? clip.displayTitle : clip.fullText
         let transformed = transform(text)
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(transformed, forType: .string)
+        UsageMetricsService.shared.track(event)
+    }
+
+    func copyCleanedURL(from text: String) {
+        guard LinkSanitizer.hasTrackingParams(text), let cleaned = LinkSanitizer.sanitize(text) else { return }
+        copyString(cleaned)
+        UsageMetricsService.shared.track(.urlCleaned)
     }
 
     func togglePin() {
@@ -393,6 +394,7 @@ class ClipSearchViewModel: ObservableObject {
               let image = data.image else { return }
         let picker = NSSharingServicePicker(items: [image])
         picker.show(relativeTo: view.bounds, of: view, preferredEdge: .minY)
+        UsageMetricsService.shared.track(.shareUsed)
     }
 
     func shareSelectedImage() {
@@ -404,6 +406,7 @@ class ClipSearchViewModel: ObservableObject {
         guard let view = ClipSearchWindowController.shared.window?.contentView else { return }
         let picker = NSSharingServicePicker(items: [image])
         picker.show(relativeTo: CGRect(x: view.bounds.midX, y: view.bounds.midY, width: 1, height: 1), of: view, preferredEdge: .minY)
+        UsageMetricsService.shared.track(.shareUsed)
     }
 
     func copyString(_ string: String) {
@@ -412,6 +415,7 @@ class ClipSearchViewModel: ObservableObject {
     }
 
     func reset() {
+        digitCapture.reset()
         searchText = ""
         selectedIndex = 0
         selectedIndices = [0]
@@ -442,6 +446,8 @@ struct ClipSearchPanelView: View {
     @StateObject private var viewModel = ClipSearchViewModel()
     @ObservedObject private var queueService = ClipboardQueueService.shared
     @ObservedObject private var shortcuts = PanelShortcutService.shared
+    @AppStorage(Constants.UserDefaults.searchPanelQuickPasteRequiresCommand)
+    private var quickPasteRequiresCommand = false
     @FocusState private var isSearchFocused: Bool
     let onDismiss: () -> Void
 
@@ -481,6 +487,7 @@ struct ClipSearchPanelView: View {
         .overlay(DevBadgeOverlay())
         .onAppear {
             viewModel.reset()
+            viewModel.digitCapture.onCancel = onDismiss
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
                 isSearchFocused = true
             }
@@ -496,7 +503,11 @@ struct ClipSearchPanelView: View {
             if press.modifiers.contains(.shift) { viewModel.extendSelection(by: 1); return .handled }
             viewModel.moveSelection(by: 1); return .handled
         }
-        .onKeyPress(.escape) { onDismiss(); return .handled }
+        .onKeyPress(.escape) {
+            viewModel.digitCapture.reset()
+            onDismiss()
+            return .handled
+        }
         // Customizable panel shortcuts
         .onKeyPress(phases: .down) { press in
             if shortcuts.matches(press, shortcut: shortcuts.pastePlain) {
@@ -523,12 +534,22 @@ struct ClipSearchPanelView: View {
                 viewModel.shareSelectedImage()
                 return .handled
             }
+            if shortcuts.matches(press, shortcut: shortcuts.cycleFilter) {
+                withAnimation(.easeOut(duration: 0.15)) {
+                    viewModel.advanceFilter()
+                }
+                return .handled
+            }
             return .ignored
         }
-        // Number keys for quick paste — type one digit or two digits quickly (e.g. "15" for item 15)
+        // Quick paste by position — type one digit or two digits quickly (e.g. "15" for item 15).
+        // Opting into quickPasteRequiresCommand moves this behind ⌘ so that unmodified digits reach
+        // the search field instead: this is the outermost .onKeyPress, and returning .handled
+        // suppresses text insertion entirely (see issue #108).
         .onKeyPress(characters: .init(charactersIn: "1234567890"), phases: .down) { press in
-            if press.modifiers.isEmpty, let digit = press.characters.first {
-                viewModel.handleDigitPress(digit)
+            let expected: EventModifiers = quickPasteRequiresCommand ? .command : []
+            if press.modifiers == expected, let digit = press.characters.first {
+                viewModel.handleDigitPress(digit, requiresCommand: quickPasteRequiresCommand)
                 return .handled
             }
             return .ignored
@@ -562,22 +583,30 @@ struct ClipSearchPanelView: View {
 
     // MARK: - Filter Bar
     private var filterBar: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 6) {
-                ForEach(ClipFilter.allCases) { filter in
-                    FilterChip(
-                        filter: filter,
-                        isActive: viewModel.activeFilter == filter,
-                        count: countFor(filter)
-                    ) {
-                        withAnimation(.easeOut(duration: 0.15)) {
-                            viewModel.activeFilter = filter
+        ScrollViewReader { proxy in
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 6) {
+                    ForEach(ClipFilter.allCases) { filter in
+                        FilterChip(
+                            filter: filter,
+                            isActive: viewModel.activeFilter == filter,
+                            count: countFor(filter)
+                        ) {
+                            withAnimation(.easeOut(duration: 0.15)) {
+                                viewModel.activeFilter = filter
+                            }
                         }
+                        .id(filter)
                     }
                 }
+                .padding(.horizontal, 18)
+                .padding(.vertical, 8)
             }
-            .padding(.horizontal, 18)
-            .padding(.vertical, 8)
+            .onChange(of: viewModel.activeFilter) { _, filter in
+                withAnimation(.easeOut(duration: 0.15)) {
+                    proxy.scrollTo(filter, anchor: .center)
+                }
+            }
         }
     }
 
@@ -927,10 +956,10 @@ struct ClipSearchPanelView: View {
                 if LanguageDetector.isValidJSON(clip.fullText.trimmingCharacters(in: .whitespacesAndNewlines)) {
                     Divider().frame(height: 16).opacity(0.3)
                     ActionButton(label: "Format", icon: "curlybraces") {
-                        viewModel.copyTransformed { JSONFormatter.prettyPrint($0) ?? $0 }
+                        viewModel.copyTransformed(as: .jsonFormatted) { JSONFormatter.prettyPrint($0) ?? $0 }
                     }
                     ActionButton(label: "Minify", icon: "arrow.down.right.and.arrow.up.left") {
-                        viewModel.copyTransformed { JSONFormatter.minify($0) ?? $0 }
+                        viewModel.copyTransformed(as: .jsonFormatted) { JSONFormatter.minify($0) ?? $0 }
                     }
                 }
 
@@ -938,9 +967,7 @@ struct ClipSearchPanelView: View {
                 if LinkSanitizer.hasTrackingParams(text) {
                     Divider().frame(height: 16).opacity(0.3)
                     ActionButton(label: "Clean URL", icon: "link.badge.plus") {
-                        if let cleaned = LinkSanitizer.sanitize(text) {
-                            viewModel.copyString(cleaned)
-                        }
+                        viewModel.copyCleanedURL(from: text)
                     }
                 }
 
@@ -990,14 +1017,20 @@ struct ClipSearchPanelView: View {
             kbHint(shortcuts.ocr.label, "ocr")
             kbHint(shortcuts.share.label, "share")
             kbHint("\u{21E7}\u{2191}\u{2193}", "select")
-            kbHint("1\u{2013}\(viewModel.clips.count)", "quick")
+            kbHint(shortcuts.cycleFilter.label, "filter")
+            // Queue draws from its own data source, so the clip-list counts do not describe it
+            if viewModel.activeFilter != .queue {
+                kbHint("\(quickPasteRequiresCommand ? "\u{2318}" : "")1\u{2013}\(viewModel.clips.count)", "quick")
+            }
             Spacer()
             if viewModel.selectedIndices.count > 1 {
                 Text("\(viewModel.selectedIndices.count) selected")
                     .font(.system(size: 10, weight: .medium))
                     .foregroundStyle(.orange)
             }
-            Text("\(viewModel.clips.count) items")
+            Text(viewModel.activeFilter == .queue
+                 ? "\(queueService.itemCount) queued"
+                 : "\(viewModel.clips.count) items")
                 .font(.system(size: 10, weight: .medium))
                 .foregroundStyle(.tertiary)
         }
@@ -1551,7 +1584,7 @@ class ClipSearchWindowController: NSWindowController, NSWindowDelegate {
         // Fresh SwiftUI view each time
         let hostView = NSHostingView(rootView: ClipSearchPanelView(onDismiss: { [weak self] in
             self?.dismiss()
-        }))
+        }).defaultAppStorage(AppEnvironment.current.defaults))
         hostView.frame = NSRect(x: 0, y: 0, width: 720, height: 520)
         panel.contentView = hostView
         panel.setContentSize(NSSize(width: 720, height: 520))
@@ -1591,5 +1624,14 @@ class ClipSearchWindowController: NSWindowController, NSWindowDelegate {
 
     func windowWillClose(_ notification: Notification) {
         window?.contentView = nil
+    }
+
+    func windowDidResignKey(_ notification: Notification) {
+        dismissOnFocusLoss(enabled: AppEnvironment.current.defaults.bool(forKey: Constants.UserDefaults.closeSearchPanelOnFocusLoss))
+    }
+
+    func dismissOnFocusLoss(enabled: Bool) {
+        guard enabled, window?.isVisible == true else { return }
+        dismiss()
     }
 }

@@ -61,35 +61,39 @@ class SnippetPickerViewModel: ObservableObject {
     @Published var searchText = ""
     @Published var folders = [PickerFolder]()
     @Published var expandedFolderIDs = Set<String>()
+
+    private let vaultLockObserver = NotificationObserver(name: VaultAuthService.didLock)
+
+    init() {
+        digitCapture.onResolve = { [weak self] position in
+            // Resolution can land after the picker was dismissed mid-gesture.
+            guard SnippetPickerWindowController.shared.window?.isVisible == true else { return }
+            self?.pasteQuickIndex(position - 1)
+        }
+        vaultLockObserver.handler = { [weak self] in
+            guard let self else { return }
+            let lockedVaults = self.allFolders.filter { $0.isVault && !VaultAuthService.shared.isUnlocked($0.id) }
+            self.expandedFolderIDs.subtract(lockedVaults.map(\.id))
+            if lockedVaults.contains(where: { $0.snippets.contains { $0.id == self.selectedID } }) {
+                self.selectedID = ""
+            }
+            let selected = self.selectedID
+            self.applyFilter()
+            if self.visibleIDs.contains(selected) {
+                self.selectedID = selected
+            }
+        }
+    }
     @Published var selectedID: String = ""
 
     private var allFolders = [PickerFolder]()
 
-    // Two-digit quick select: type "1" then "4" quickly to select snippet 14
-    var digitBuffer = ""
-    var digitTimer: DispatchWorkItem?
+    // Quick select by position — same two modes as the clip search panel.
+    let digitCapture = QuickPasteDigitBuffer()
+    static let legacyDigitDebounce: TimeInterval = 0.1
 
-    func handleDigitPress(_ digit: Character) {
-        digitTimer?.cancel()
-        digitBuffer.append(digit)
-
-        if digitBuffer.count >= 2 {
-            if let num = Int(digitBuffer) {
-                pasteQuickIndex(num - 1)
-            }
-            digitBuffer = ""
-            return
-        }
-
-        let timer = DispatchWorkItem { [weak self] in
-            guard let self, !self.digitBuffer.isEmpty else { return }
-            if let num = Int(self.digitBuffer) {
-                self.pasteQuickIndex(num - 1)
-            }
-            self.digitBuffer = ""
-        }
-        digitTimer = timer
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1, execute: timer)
+    func handleDigitPress(_ digit: Character, requiresCommand: Bool) {
+        digitCapture.press(digit, mode: requiresCommand ? .commandHold : .legacyDebounce(Self.legacyDigitDebounce))
     }
 
     // Flat list of visible row IDs for keyboard navigation
@@ -135,7 +139,9 @@ class SnippetPickerViewModel: ObservableObject {
         }
 
         // If opened for a specific folder, auto-expand it
-        if let filterID = filterFolderID {
+        if let filterID = filterFolderID,
+           let folder = allFolders.first(where: { $0.id == filterID }),
+           !folder.isVault || VaultAuthService.shared.isUnlocked(filterID) {
             expandedFolderIDs = [filterID]
         }
 
@@ -193,7 +199,7 @@ class SnippetPickerViewModel: ObservableObject {
     private func expandVaultFolder(_ folder: PickerFolder, thenSelectFirst: Bool = false) {
         VaultAuthService.shared.authenticate(folderID: folder.id, reason: "Unlock \"\(folder.title)\" vault") { [weak self] success in
             DispatchQueue.main.async {
-                if success, let self {
+                if success, let self, VaultAuthService.shared.isUnlocked(folder.id) {
                     self.expandedFolderIDs.insert(folder.id)
                     if thenSelectFirst, let first = folder.snippets.first {
                         self.selectedID = first.id
@@ -265,32 +271,43 @@ class SnippetPickerViewModel: ObservableObject {
     func pasteSnippet(withID id: String) {
         for folder in allFolders {
             if let snippet = folder.snippets.first(where: { $0.id == id }) {
+                guard !folder.isVault || VaultAuthService.shared.isUnlocked(folder.id) else {
+                    NSSound.beep()
+                    return
+                }
                 UsageMetricsService.shared.track(.snippetPasted)
 
                 if snippet.isScript {
                     // Dismiss picker first, then run script async and paste output
                     let ephemeral = snippet.isEphemeral
+                    let concealed = folder.isVault
+                    let vaultFolderID = folder.isVault ? folder.id : nil
                     SnippetPickerWindowController.shared.dismiss()
+                    // The script's grant: taken after the relock, so any later lock withdraws it
+                    let generation = VaultAuthService.shared.lockGeneration
                     ScriptExecutionService.execute(
                         script: snippet.content,
                         shell: snippet.scriptShell,
                         timeout: TimeInterval(snippet.scriptTimeout)
                     ) { result in
+                        if vaultFolderID != nil, VaultAuthService.shared.lockGeneration != generation {
+                            return
+                        }
                         if result.timedOut {
                             Self.showScriptError("Script timed out after \(snippet.scriptTimeout)s")
                         } else if result.exitCode != 0 {
                             let detail = result.error ?? "No error output"
                             Self.showScriptError("Script failed (exit \(result.exitCode)): \(detail)")
                         } else if ephemeral {
-                            AppEnvironment.current.pasteService.pasteEphemeral(with: result.output)
+                            AppEnvironment.current.pasteService.pasteEphemeral(with: result.output, concealed: concealed || result.clipboardWasPrivate)
                         } else {
-                            AppEnvironment.current.pasteService.copyToPasteboard(with: result.output)
+                            AppEnvironment.current.pasteService.copyToPasteboard(with: result.output, concealed: concealed || result.clipboardWasPrivate)
                             AppEnvironment.current.pasteService.paste()
                         }
                     }
                 } else {
                     let processed = SnippetVariableProcessor.process(snippet.content)
-                    AppEnvironment.current.pasteService.copyToPasteboard(with: processed)
+                    AppEnvironment.current.pasteService.copyToPasteboard(with: processed.text, concealed: folder.isVault || processed.isPrivate)
                     SnippetPickerWindowController.shared.dismissAndPaste()
                 }
                 return
@@ -312,7 +329,7 @@ class SnippetPickerViewModel: ObservableObject {
         let snippetIDs = visibleIDs.filter { id in
             folders.contains { $0.snippets.contains { $0.id == id } }
         }
-        guard index < snippetIDs.count else { return }
+        guard snippetIDs.indices.contains(index) else { return }
         selectedID = snippetIDs[index]
         pasteSnippet(withID: snippetIDs[index])
     }
@@ -334,6 +351,8 @@ class SnippetPickerViewModel: ObservableObject {
 
 struct SnippetPickerPanelView: View {
     @StateObject private var viewModel = SnippetPickerViewModel()
+    @AppStorage(Constants.UserDefaults.snippetPickerQuickPasteRequiresCommand)
+    private var quickPasteRequiresCommand = false
     @FocusState private var isSearchFocused: Bool
     let filterFolderID: String?
     let onDismiss: () -> Void
@@ -356,6 +375,7 @@ struct SnippetPickerPanelView: View {
         .overlay(DevBadgeOverlay())
         .onAppear {
             viewModel.reset(filterFolderID: filterFolderID)
+            viewModel.digitCapture.onCancel = onDismiss
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
                 isSearchFocused = true
             }
@@ -364,11 +384,17 @@ struct SnippetPickerPanelView: View {
         .onKeyPress(.downArrow, phases: [.down, .repeat]) { _ in viewModel.moveSelection(by: 1); return .handled }
         .onKeyPress(.rightArrow, phases: .down) { _ in viewModel.handleRightArrow(); return .handled }
         .onKeyPress(.leftArrow, phases: .down) { _ in viewModel.handleLeftArrow(); return .handled }
-        .onKeyPress(.escape) { onDismiss(); return .handled }
+        .onKeyPress(.escape) {
+            viewModel.digitCapture.reset()
+            onDismiss()
+            return .handled
+        }
         .onKeyPress(.return) { viewModel.handleReturn(); return .handled }
+        // Honours the same quickPasteRequiresCommand opt-in as the clip search panel
         .onKeyPress(characters: .init(charactersIn: "1234567890"), phases: .down) { press in
-            if press.modifiers.isEmpty, let digit = press.characters.first {
-                viewModel.handleDigitPress(digit)
+            let expected: EventModifiers = quickPasteRequiresCommand ? .command : []
+            if press.modifiers == expected, let digit = press.characters.first {
+                viewModel.handleDigitPress(digit, requiresCommand: quickPasteRequiresCommand)
                 return .handled
             }
             return .ignored
@@ -427,7 +453,8 @@ struct SnippetPickerPanelView: View {
                                 folderRow(folder)
                                     .id(folder.id)
 
-                                if viewModel.expandedFolderIDs.contains(folder.id) {
+                                if viewModel.expandedFolderIDs.contains(folder.id)
+                                    && (!folder.isVault || VaultAuthService.shared.isUnlocked(folder.id)) {
                                     ForEach(folder.snippets) { snippet in
                                         snippetRow(snippet, rank: rankMap[snippet.id] ?? 0)
                                             .id(snippet.id)
@@ -506,7 +533,7 @@ struct SnippetPickerPanelView: View {
             if folder.isVault && !viewModel.expandedFolderIDs.contains(folder.id) {
                 VaultAuthService.shared.authenticate(folderID: folder.id, reason: "Unlock \"\(folder.title)\" vault") { success in
                     DispatchQueue.main.async {
-                        if success {
+                        if success && VaultAuthService.shared.isUnlocked(folder.id) {
                             viewModel.expandedFolderIDs.insert(folder.id)
                         }
                         NSApp.activate(ignoringOtherApps: true)
@@ -679,7 +706,7 @@ class SnippetPickerWindowController: NSWindowController, NSWindowDelegate {
         let hostView = NSHostingView(rootView: SnippetPickerPanelView(
             filterFolderID: filterFolderID,
             onDismiss: { [weak self] in self?.dismiss() }
-        ))
+        ).defaultAppStorage(AppEnvironment.current.defaults))
         hostView.frame = NSRect(x: 0, y: 0, width: 440, height: 460)
         panel.contentView = hostView
         // Ensure hosting view layer is transparent after being added to window
@@ -701,9 +728,11 @@ class SnippetPickerWindowController: NSWindowController, NSWindowDelegate {
         panel.makeKey()
     }
 
+    /// A vault unlocked here is for this picker session only.
     func dismiss() {
         window?.orderOut(nil)
         window?.contentView = nil
+        VaultAuthService.shared.lockAll()
     }
 
     func dismissAndPaste() {

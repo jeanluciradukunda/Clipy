@@ -36,6 +36,7 @@ final class CPYUtilities {
         defaultValues.updateValue(NSNumber(value: true), forKey: Constants.UserDefaults.inputPasteCommand)
         defaultValues.updateValue(NSNumber(value: true), forKey: Constants.UserDefaults.reorderClipsAfterPasting)
         defaultValues.updateValue(NSNumber(value: true), forKey: Constants.UserDefaults.collectCrashReport)
+        defaultValues.updateValue(NSNumber(value: false), forKey: Constants.UserDefaults.closeSearchPanelOnFocusLoss)
 
         /* Menu */
         defaultValues.updateValue(NSNumber(value: 16), forKey: Constants.UserDefaults.menuIconSize)
@@ -48,6 +49,8 @@ final class CPYUtilities {
         defaultValues.updateValue(NSNumber(value: true), forKey: Constants.UserDefaults.showIconInTheMenu)
         defaultValues.updateValue(NSNumber(value: true), forKey: Constants.UserDefaults.menuItemsAreMarkedWithNumbers)
         defaultValues.updateValue(NSNumber(value: false), forKey: Constants.UserDefaults.addNumericKeyEquivalents)
+        defaultValues.updateValue(NSNumber(value: false), forKey: Constants.UserDefaults.searchPanelQuickPasteRequiresCommand)
+        defaultValues.updateValue(NSNumber(value: false), forKey: Constants.UserDefaults.snippetPickerQuickPasteRequiresCommand)
         defaultValues.updateValue(NSNumber(value: true), forKey: Constants.UserDefaults.showToolTipOnMenuItem)
         defaultValues.updateValue(NSNumber(value: true), forKey: Constants.UserDefaults.showImageInTheMenu)
         defaultValues.updateValue(NSNumber(value: 200), forKey: Constants.UserDefaults.maxLengthOfToolTip)
@@ -75,10 +78,16 @@ final class CPYUtilities {
         defaultValues.updateValue(NSNumber(value: 0), forKey: Constants.Beta.pasteAndDeleteHistoryModifier)
         defaultValues.updateValue(NSNumber(value: false), forKey: Constants.Beta.observerScreenshot)
 
+        #if DEBUG
+            let hasSavedShortcuts = HotKeyService.hasSavedKeyCombos(in: AppEnvironment.current.defaults)
+            defaultValues.updateValue(NSNumber(value: !hasSavedShortcuts), forKey: Constants.Developer.hotkeysDisabled)
+        #endif
+
         AppEnvironment.current.defaults.register(defaults: defaultValues)
     }
 
     static func applicationSupportFolder() -> String {
+        if TestIsolation.isRunningTests { return TestIsolation.supportFolder }
         let paths = NSSearchPathForDirectoriesInDomains(.applicationSupportDirectory, .userDomainMask, true)
         let basePath: String = paths.first ?? NSTemporaryDirectory()
         return (basePath as NSString).appendingPathComponent(Constants.Application.supportDirectoryName)

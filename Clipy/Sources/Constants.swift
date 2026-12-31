@@ -19,7 +19,6 @@ struct Constants {
         #else
             static let name = "Clipy"
         #endif
-        static let appcastURL = URL(string: "https://clipy-app.com/appcast.xml")!
         #if DEBUG
             static let supportDirectoryName = "ClipyDev"
         #else
@@ -60,6 +59,8 @@ struct Constants {
         static let showToolTipOnMenuItem = "showToolTipOnMenuItem"
         static let showImageInTheMenu = "showImageInTheMenu"
         static let addNumericKeyEquivalents = "addNumericKeyEquivalents"
+        static let searchPanelQuickPasteRequiresCommand = "kCPYPrefQuickPasteRequiresCommand"
+        static let snippetPickerQuickPasteRequiresCommand = "kCPYPrefSnippetPickerQuickPasteRequiresCommand"
         static let maxLengthOfToolTip = "maxLengthOfToolTipKey"
         static let loginItem = "loginItem"
         static let suppressAlertForLoginItem = "suppressAlertForLoginItem"
@@ -73,6 +74,7 @@ struct Constants {
         static let collectCrashReport = "kCPYCollectCrashReport"
         static let showColorPreviewInTheMenu = "kCPYPrefShowColorPreviewInTheMenu"
         static let clearHistoryIncludesPinned = "kCPYPrefClearHistoryIncludesPinned"
+        static let closeSearchPanelOnFocusLoss = "kCPYPrefCloseSearchPanelOnFocusLoss"
         static let ephemeralAutoClearSeconds = "kCPYPrefEphemeralAutoClearSeconds"
     }
 
@@ -131,6 +133,7 @@ struct Constants {
         static let paste = "kCPYPanelShortcutPaste"
         static let ocr = "kCPYPanelShortcutOCR"
         static let share = "kCPYPanelShortcutShare"
+        static let cycleFilter = "kCPYPanelShortcutCycleFilter"
     }
 
 }

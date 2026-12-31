@@ -358,12 +358,7 @@ private extension MenuManager {
         var subMenuCount = placeInLine
         var subMenuIndex = menu.numberOfItems + placeInLine
 
-        let ascending = !AppEnvironment.current.defaults.bool(forKey: Constants.UserDefaults.reorderClipsAfterPasting)
-        // Show pinned items first, then sort by time
-        let clipResults = realm.objects(CPYClip.self).sorted(by: [
-            SortDescriptor(keyPath: #keyPath(CPYClip.isPinned), ascending: false),
-            SortDescriptor(keyPath: #keyPath(CPYClip.updateTime), ascending: ascending)
-        ])
+        let clipResults = CPYClip.historyOrder(in: realm)
         let currentSize = Int(clipResults.count)
         var i = 0
         for clip in clipResults {
@@ -492,7 +487,7 @@ private extension MenuManager {
         let firstIndex = firstIndexOfMenuItems()
 
         folderResults
-            .filter { $0.enable }
+            .filter { $0.enable && !$0.isVault }
             .forEach { folder in
                 let folderTitle = folder.title
                 let subMenuItem = makeSubmenuItem(folderTitle)
@@ -559,13 +554,12 @@ private extension MenuManager {
             image?.isTemplate = true
             button.image = image
             button.imagePosition = .imageLeading
-            // Add orange "DEV" badge
-            let devLabel = NSTextField(labelWithString: "DEV")
-            devLabel.font = NSFont.systemFont(ofSize: 7, weight: .bold)
-            devLabel.textColor = .orange
-            devLabel.sizeToFit()
-            devLabel.frame.origin = CGPoint(x: 20, y: 2)
-            button.addSubview(devLabel)
+            // The badge is the button's own title, never a subview: a subview on a status
+            // item button makes AppKit re-snapshot the menu bar replicants nonstop (~60% CPU).
+            button.attributedTitle = NSAttributedString(string: "DEV", attributes: [
+                .font: NSFont.systemFont(ofSize: 7, weight: .bold),
+                .foregroundColor: NSColor.orange
+            ])
             button.toolTip = "Clipy Dev \(Bundle.main.appVersion ?? "") (Debug Build)"
         }
         #else

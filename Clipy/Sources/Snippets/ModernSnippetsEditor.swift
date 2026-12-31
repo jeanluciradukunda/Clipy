@@ -34,6 +34,25 @@ class SnippetsEditorViewModel: ObservableObject {
     @Published var isRunningTest = false
     @Published var showingTemplates = false
 
+    private let vaultLockObserver = NotificationObserver(name: VaultAuthService.didLock)
+
+    init() {
+        vaultLockObserver.handler = { [weak self] in self?.closeLockedVaults() }
+    }
+
+    /// Collapses vault folders that are locked now and clears a selected snippet that sits in one.
+    func closeLockedVaults() {
+        let locked = Set(folders.filter { $0.isVault && !VaultAuthService.shared.isUnlocked($0.id) }.map(\.id))
+        expandedFolderIDs.subtract(locked)
+        guard let sid = selectedSnippetID,
+              folders.contains(where: { locked.contains($0.id) && $0.snippets.contains { $0.id == sid } }) else { return }
+        if hasUnsavedChanges { saveCurrentSnippet() }
+        selectedSnippetID = nil
+        editingTitle = ""
+        editingContent = ""
+        hasUnsavedChanges = false
+    }
+
     struct FolderItem: Identifiable, Hashable {
         let id: String
         var title: String
@@ -172,8 +191,10 @@ class SnippetsEditorViewModel: ObservableObject {
         // Select the new snippet
         if let folderItem = folders.first(where: { $0.id == folderID }),
            let newSnippet = folderItem.snippets.last {
-            selectSnippet(newSnippet)
-            expandedFolderIDs.insert(folderID)
+            if !folderItem.isVault || VaultAuthService.shared.isUnlocked(folderID) {
+                selectSnippet(newSnippet)
+                expandedFolderIDs.insert(folderID)
+            }
         }
         showingTemplates = false
     }
@@ -242,11 +263,20 @@ class SnippetsEditorViewModel: ObservableObject {
     func toggleVault(_ folderID: String) {
         guard let realm = Realm.safeInstance() else { return }
         guard let folder = realm.object(ofType: CPYFolder.self, forPrimaryKey: folderID) else { return }
-        realm.transaction { folder.isVault = !folder.isVault }
-        if !folder.isVault {
+        guard folder.isVault else {
+            realm.transaction { folder.isVault = true }
             VaultAuthService.shared.lock(folderID)
+            load()
+            return
         }
-        load()
+        let reason = "Remove vault protection from \"\(folder.title)\""
+        VaultAuthService.shared.authenticate(folderID: folderID, reason: reason, force: true) { [weak self] success in
+            guard success, let realm = Realm.safeInstance(),
+                  let folder = realm.object(ofType: CPYFolder.self, forPrimaryKey: folderID) else { return }
+            realm.transaction { folder.isVault = false }
+            VaultAuthService.shared.lock(folderID)
+            self?.load()
+        }
     }
 
     func renameFolder(_ folderID: String, to newTitle: String) {
@@ -324,7 +354,7 @@ class SnippetsEditorViewModel: ObservableObject {
                 // Vault folder — authenticate first
                 VaultAuthService.shared.authenticate(folderID: fid, reason: "Unlock \"\(folder.title)\" vault") { [weak self] success in
                     DispatchQueue.main.async {
-                        if success {
+                        if success && VaultAuthService.shared.isUnlocked(fid) {
                             withAnimation(.easeOut(duration: 0.15)) { _ = self?.expandedFolderIDs.insert(fid) }
                         }
                         // Force app activation and window focus after Touch ID
@@ -358,6 +388,9 @@ class SnippetsEditorViewModel: ObservableObject {
             }
         } else if let fid = selectedFolderID, expandedFolderIDs.contains(fid) {
             withAnimation(.easeOut(duration: 0.15)) { expandedFolderIDs.remove(fid) }
+            if folders.first(where: { $0.id == fid })?.isVault == true {
+                VaultAuthService.shared.lock(fid)
+            }
         }
     }
 
@@ -379,6 +412,9 @@ class SnippetsEditorViewModel: ObservableObject {
         guard !sidebarFilter.isEmpty else { return folders }
         let query = sidebarFilter.lowercased()
         return folders.compactMap { folder in
+            if folder.isVault && !VaultAuthService.shared.isUnlocked(folder.id) {
+                return folder.title.lowercased().contains(query) ? folder : nil
+            }
             let matchingSnippets = folder.snippets.filter {
                 $0.title.lowercased().contains(query) || $0.content.lowercased().contains(query)
             }
@@ -456,44 +492,49 @@ extension SnippetsEditorViewModel {
 
         do {
             guard let realm = Realm.safeInstance() else { return }
-            let lastFolder = realm.objects(CPYFolder.self)
-                .sorted(byKeyPath: #keyPath(CPYFolder.index), ascending: true).last
-            var folderIndex = (lastFolder?.index ?? -1) + 1
-
-            var options = AEXMLOptions()
-            options.parserSettings.shouldTrimWhitespace = false
-            let xmlDocument = try AEXMLDocument(xml: data, options: options)
-
-            realm.transaction {
-                xmlDocument[Constants.Xml.rootElement].children.forEach { folderElement in
-                    let folder = CPYFolder()
-                    folder.title = folderElement[Constants.Xml.titleElement].value ?? "untitled folder"
-                    folder.index = folderIndex
-                    realm.add(folder)
-
-                    var snippetIndex = 0
-                    folderElement[Constants.Xml.snippetsElement][Constants.Xml.snippetElement]
-                        .all?
-                        .forEach { snippetElement in
-                            let snippet = CPYSnippet()
-                            snippet.title = snippetElement[Constants.Xml.titleElement].value ?? "untitled snippet"
-                            snippet.content = snippetElement[Constants.Xml.contentElement].value ?? ""
-                            snippet.snippetType = Int(snippetElement["type"].value ?? "0") ?? 0
-                            snippet.scriptShell = snippetElement["shell"].value ?? CPYSnippet.defaultShell
-                            snippet.scriptTimeout = Int(snippetElement["timeout"].value ?? "\(CPYSnippet.defaultTimeout)") ?? CPYSnippet.defaultTimeout
-                            if let ephemeralValue = snippetElement["ephemeral"].value {
-                                snippet.isEphemeral = (ephemeralValue.lowercased() == "true" || ephemeralValue == "1")
-                            }
-                            snippet.index = snippetIndex
-                            folder.snippets.append(snippet)
-                            snippetIndex += 1
-                        }
-                    folderIndex += 1
-                }
-            }
+            try Self.importSnippets(from: data, into: realm)
             load()
         } catch {
             NSSound.beep()
+        }
+    }
+
+    static func importSnippets(from data: Data, into realm: Realm) throws {
+        let lastFolder = realm.objects(CPYFolder.self)
+            .sorted(byKeyPath: #keyPath(CPYFolder.index), ascending: true).last
+        var folderIndex = (lastFolder?.index ?? -1) + 1
+
+        var options = AEXMLOptions()
+        options.parserSettings.shouldTrimWhitespace = false
+        let xmlDocument = try AEXMLDocument(xml: data, options: options)
+
+        realm.transaction {
+            xmlDocument[Constants.Xml.rootElement].children.forEach { folderElement in
+                let folder = CPYFolder()
+                folder.title = folderElement[Constants.Xml.titleElement].value ?? "untitled folder"
+                folder.index = folderIndex
+                realm.add(folder)
+
+                var snippetIndex = 0
+                folderElement[Constants.Xml.snippetsElement][Constants.Xml.snippetElement]
+                    .all?
+                    .forEach { snippetElement in
+                        let snippet = CPYSnippet()
+                        snippet.title = snippetElement[Constants.Xml.titleElement].value ?? "untitled snippet"
+                        snippet.snippetType = Int(snippetElement["type"].value ?? "0") ?? 0
+                        snippet.content = SnippetTemplateLibrary.currentBody(
+                            for: snippetElement[Constants.Xml.contentElement].value ?? "", snippetType: snippet.snippetType)
+                        snippet.scriptShell = snippetElement["shell"].value ?? CPYSnippet.defaultShell
+                        snippet.scriptTimeout = Int(snippetElement["timeout"].value ?? "\(CPYSnippet.defaultTimeout)") ?? CPYSnippet.defaultTimeout
+                        if let ephemeralValue = snippetElement["ephemeral"].value {
+                            snippet.isEphemeral = (ephemeralValue.lowercased() == "true" || ephemeralValue == "1")
+                        }
+                        snippet.index = snippetIndex
+                        folder.snippets.append(snippet)
+                        snippetIndex += 1
+                    }
+                folderIndex += 1
+            }
         }
     }
 }
@@ -1045,7 +1086,7 @@ struct SnippetFolderRow: View {
     @State private var isEditing = false
     @State private var editedTitle = ""
     @State private var isHovered = false
-    @State private var isVaultUnlocked = false
+    private var isVaultUnlocked: Bool { VaultAuthService.shared.isUnlocked(folder.id) }
 
     var body: some View {
         VStack(spacing: 1) {
@@ -1055,8 +1096,7 @@ struct SnippetFolderRow: View {
                     if folder.isVault && !isVaultUnlocked && !isExpanded {
                         VaultAuthService.shared.authenticate(folderID: folder.id, reason: "Unlock \"\(folder.title)\" vault") { success in
                             DispatchQueue.main.async {
-                                if success {
-                                    isVaultUnlocked = true
+                                if success && VaultAuthService.shared.isUnlocked(folder.id) {
                                     withAnimation(.easeOut(duration: 0.15)) { isExpanded = true }
                                 }
                                 NSApp.activate(ignoringOtherApps: true)
@@ -1069,7 +1109,6 @@ struct SnippetFolderRow: View {
                         withAnimation(.easeOut(duration: 0.15)) {
                             isExpanded.toggle()
                             if !isExpanded && folder.isVault {
-                                isVaultUnlocked = false
                                 VaultAuthService.shared.lock(folder.id)
                             }
                         }
@@ -1150,7 +1189,6 @@ struct SnippetFolderRow: View {
                     if !folder.isVault {
                         // Becoming vault — collapse and lock
                         isExpanded = false
-                        isVaultUnlocked = false
                     }
                 }
                 Divider()
@@ -1309,7 +1347,7 @@ class ModernSnippetsWindowController: NSWindowController {
 
         let hostView = NSHostingView(rootView: ModernSnippetsEditorView(onClose: { [weak self] in
             self?.close()
-        }))
+        }).defaultAppStorage(AppEnvironment.current.defaults))
         window.contentView = hostView
         window.delegate = self
         DispatchQueue.main.async {
@@ -1324,9 +1362,11 @@ class ModernSnippetsWindowController: NSWindowController {
     }
 
     override func showWindow(_ sender: Any?) {
+        // An unlock from the picker or a folder hotkey must not carry into the editor
+        VaultAuthService.shared.lockAll()
         let hostView = NSHostingView(rootView: ModernSnippetsEditorView(onClose: { [weak self] in
             self?.close()
-        }))
+        }).defaultAppStorage(AppEnvironment.current.defaults))
         window?.contentView = hostView
         DispatchQueue.main.async {
             hostView.wantsLayer = true
@@ -1357,6 +1397,7 @@ class ModernSnippetsWindowController: NSWindowController {
 
 extension ModernSnippetsWindowController: NSWindowDelegate {
     func windowWillClose(_ notification: Notification) {
+        VaultAuthService.shared.lockAll()
         NotificationCenter.default.post(name: Notification.Name(rawValue: Constants.Notification.closeSnippetEditor), object: nil)
         NSApp.deactivate()
     }

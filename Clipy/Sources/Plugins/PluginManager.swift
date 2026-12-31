@@ -28,7 +28,12 @@ class PluginManager: ObservableObject {
 
     /// Base directory for user plugins.
     static var pluginsDirectoryURL: URL {
-        URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent(".clipy/plugins", isDirectory: true)
+        #if DEBUG
+            let folder = ".clipy-dev/plugins"
+        #else
+            let folder = ".clipy/plugins"
+        #endif
+        return URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent(folder, isDirectory: true)
     }
 
     private var fileWatcher: DispatchSourceFileSystemObject?
@@ -147,7 +152,7 @@ class PluginManager: ObservableObject {
     }
 
     private func enabledPluginIDs() -> [String: Bool] {
-        UserDefaults.standard.dictionary(forKey: kPluginEnabledStates) as? [String: Bool] ?? [:]
+        AppEnvironment.current.defaults.dictionary(forKey: kPluginEnabledStates) as? [String: Bool] ?? [:]
     }
 
     private func saveEnabledPluginIDs() {
@@ -155,7 +160,7 @@ class PluginManager: ObservableObject {
         for plugin in plugins {
             states[plugin.id] = plugin.isEnabled
         }
-        UserDefaults.standard.set(states, forKey: kPluginEnabledStates)
+        AppEnvironment.current.defaults.set(states, forKey: kPluginEnabledStates)
     }
 
     // MARK: - File Watching

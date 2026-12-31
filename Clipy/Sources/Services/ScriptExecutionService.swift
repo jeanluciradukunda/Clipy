@@ -19,6 +19,8 @@ struct ScriptExecutionService {
         let exitCode: Int32
         let timedOut: Bool
         let error: String?
+        /// The clipboard the script could read was marked private, so its output must be too.
+        var clipboardWasPrivate = false
     }
 
     /// Maximum output size in bytes (1 MB)
@@ -34,11 +36,21 @@ struct ScriptExecutionService {
         environment: [String: String] = [:],
         completion: @escaping (Result) -> Void
     ) {
+        // Launch and import replace a retired body, so one remains only in an unsaved draft or after a failed write
+        if let template = SnippetTemplateLibrary.retiredBodies[script] {
+            logger.error("Refused a script from a retired template")
+            let refusal = Result(output: "", exitCode: -1, timedOut: false,
+                                 error: "This is the old \(template) template. To run it, replace this script with the "
+                                     + "current \(template) template, or quit and reopen Clipy to update a saved snippet.")
+            DispatchQueue.main.async { completion(refusal) }
+            return
+        }
         // Read clipboard eagerly on the calling thread to avoid DispatchQueue.main.sync deadlocks
-        let clipboard = NSPasteboard.general.string(forType: .string)
+        let clipboard = ClipService.snapshot(of: AppEnvironment.current.pasteService.pasteboard)
 
         DispatchQueue.global(qos: .userInitiated).async {
-            let result = run(script: script, shell: shell, timeout: timeout, clipboard: clipboard, environment: environment)
+            var result = run(script: script, shell: shell, timeout: timeout, clipboard: clipboard.string, environment: environment)
+            result.clipboardWasPrivate = clipboard.isPrivate
             DispatchQueue.main.async {
                 completion(result)
             }

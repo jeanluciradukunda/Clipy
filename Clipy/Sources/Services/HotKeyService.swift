@@ -33,6 +33,25 @@ final class HotKeyService: NSObject {
                 Constants.Menu.snippet: ["keyCode": 11, "modifiers": 768]]
     }()
 
+    private static let savedKeyComboKeys = [Constants.HotKey.mainKeyCombo,
+                                            Constants.HotKey.historyKeyCombo,
+                                            Constants.HotKey.snippetKeyCombo,
+                                            Constants.HotKey.clearHistoryKeyCombo]
+
+    static func hasSavedKeyCombos(in defaults: UserDefaults) -> Bool {
+        return savedKeyComboKeys.contains { defaults.data(forKey: $0) != nil }
+    }
+
+    /// Clipy Dev runs beside the release app: once a shortcut is saved there, the empty slots stay empty
+    /// instead of taking the release app's built-in ones.
+    static func fillsBuiltInKeyCombos(in defaults: UserDefaults) -> Bool {
+        #if DEBUG
+            return !hasSavedKeyCombos(in: defaults)
+        #else
+            return true
+        #endif
+    }
+
     fileprivate(set) var mainKeyCombo: KeyCombo?
     fileprivate(set) var historyKeyCombo: KeyCombo?
     fileprivate(set) var snippetKeyCombo: KeyCombo?
@@ -86,9 +105,12 @@ extension HotKeyService {
             return
         }
         // Migration new framework
-        if !AppEnvironment.current.defaults.bool(forKey: Constants.HotKey.migrateNewKeyCombo) {
-            migrationKeyCombos()
-            AppEnvironment.current.defaults.set(true, forKey: Constants.HotKey.migrateNewKeyCombo)
+        let defaults = AppEnvironment.current.defaults
+        if !defaults.bool(forKey: Constants.HotKey.migrateNewKeyCombo) {
+            if HotKeyService.fillsBuiltInKeyCombos(in: defaults) {
+                migrationKeyCombos()
+            }
+            defaults.set(true, forKey: Constants.HotKey.migrateNewKeyCombo)
         }
         // Snippet hotkey
         setupSnippetHotKeys()
@@ -227,8 +249,20 @@ extension HotKeyService {
 
         if AppEnvironment.current.defaults.bool(forKey: Constants.Snippets.useModernPicker) {
             SnippetPickerWindowController.shared.toggle(filterFolderID: folder.identifier)
-        } else {
+            return
+        }
+        guard folder.isVault else {
             AppEnvironment.current.menuManager.popUpSnippetFolder(folder)
+            return
+        }
+        let folderID = folder.identifier
+        let reason = "Unlock \"\(folder.title)\" vault"
+        MainActor.assumeIsolated {
+            VaultAuthService.shared.authenticate(folderID: folderID, reason: reason) { success in
+                guard success, let realm = Realm.safeInstance(),
+                      let folder = realm.object(ofType: CPYFolder.self, forPrimaryKey: folderID) else { return }
+                AppEnvironment.current.menuManager.popUpSnippetFolder(folder)
+            }
         }
     }
 
